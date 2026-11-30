@@ -1,4 +1,5 @@
 // src/pantallas/UnitsScreen.jsx — Porta al Sole
+// 2026-12-01: los informes (mantenimiento, ingresos de la unidad y de toda la propiedad) salen como PDF de verdad.
 // 2026-11-30: separado de App.jsx, sin cambios de funcionamiento.
 // 2026-12-01 (etapa 4): diseño nuevo. Al entrar se ven todas las unidades en tarjetas
 //   (ocupación, huésped y pendientes de un vistazo). Al tocar una se abre su ficha con
@@ -9,6 +10,7 @@
 //   ficha de la unidad y ranking en «Resumen general». Usa los gastos de Reservas → Ingresos.
 import React, { useState, useEffect, useCallback, createContext, useContext } from 'react';
 import { D, Ic, NO_OPERATIVAS, NewTaskModal, PRIOS, SPECIAL, STATS, TaskDetailModal, UNIDADES_VENDIDAS, UNIT_IDS, esNoOperativa, pColor, parseHostawayCSV, parseHostawayCancellationsCSV, uname, useAuth, vendidaHoy } from '../nucleo.jsx';
+import { htmlAPdf, entregarPdf, bajarHtml, PdfListo } from '../pdfDesdeHtml.jsx';
 
 const fechaLarga = iso => { const [y,m,d]=String(iso).slice(0,10).split('-').map(Number);
   return `${d} de ${['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'][m-1]} de ${y}`; };
@@ -20,6 +22,15 @@ const esCondoHOA = (e) => e.category==='hoa' || /condominio|condominium/i.test(e
 /* UNITS SCREEN */
 function UnitsScreen() {
   const { user, authFetch, tasks:allTasks, fetchTasks, setTasks, reservations, setReservations, saveReservations, setCancellations, saveCancellations, maintTemplates, fetchMaintTemplates, saveMaintTemplate, deleteMaintTemplate, expenses } = useAuth();
+  const [pdfListo, setPdfListo] = useState(null);   // PDF listo para compartir (celular)
+  const [pdfBusy,  setPdfBusy]  = useState(false);
+  // Arma el PDF a partir del informe; si falla, baja la versión web como antes
+  const armarPdf = async (html, nombre) => {
+    setPdfBusy(true);
+    try { entregarPdf(await htmlAPdf(html), nombre+'.pdf', setPdfListo); }
+    catch (e) { alert('No se pudo armar el PDF; se descarga la versión web.'); bajarHtml(html, nombre+'.html'); }
+    setPdfBusy(false);
+  };
   const tasks = allTasks || [];
   const loading = allTasks === null;
   const isAdmin = user?.username === 'admin';
@@ -135,10 +146,6 @@ function UnitsScreen() {
     // Sync dialogs first (they keep the click gesture alive)
     const withExpenses = confirm('Include this unit\u2019s EXPENSES in the report?\n\nOK = revenue, expenses and net income\nCancel = revenue only');
 
-    // Open the window BEFORE any await, or the browser blocks it
-    const w = window.open('','_blank');
-    if (!w) { alert('Your browser blocked the pop-up. Allow pop-ups for this site and try again.'); return; }
-    w.document.write('<html><body style="font-family:Georgia,serif;background:#fdf8f0;color:#8b7355;padding:40px;text-align:center">Generating report\u2026</body></html>');
 
     let expU = [];
     if (withExpenses) {
@@ -410,10 +417,7 @@ function UnitsScreen() {
     ${expenseTable}
     </body></html>`;
 
-    w.document.open();
-    w.document.write(html);
-    w.document.close();
-    setTimeout(()=>w.print(),900); // give the logo time to load
+    await armarPdf(html, `income-report-${String(uname(selU)).replace(/\s+/g,'-')}`);
   };
 
   // ── Informe de ingresos de TODA la propiedad (inversores / venta) ─────────
@@ -443,10 +447,6 @@ function UnitsScreen() {
     // por defecto NO se muestra, porque este informe suele ir a compradores o inversores.
     const conDeuda = conGastos && confirm('¿Mostrar también la DEUDA y las PARTIDAS NO OPERATIVAS?\n\nIncluye las cuotas del préstamo, la construcción, los pagos entre empresas y los costos de venta, con el flujo de caja final.\n\nSolo para uso tuyo, de un socio o del banco.\nNO lo incluyas si el informe es para un comprador o inversor.\n\nAceptar = vista interna completa\nCancelar = solo cifras operativas');
 
-    // Abrir la ventana ANTES de cualquier await, o el navegador la bloquea
-    const w = window.open('','_blank');
-    if (!w) { alert('El navegador bloqueó la ventana emergente. Permitila para este sitio e intentá de nuevo.'); return; }
-    w.document.write('<html><body style="font-family:Georgia,serif;background:#fdf8f0;color:#8b7355;padding:40px;text-align:center">Generando informe\u2026</body></html>');
 
     let exp = [];
     if (conGastos) {
@@ -803,13 +803,10 @@ function UnitsScreen() {
     ${expenseTable}
     </body></html>`;
 
-    w.document.open();
-    w.document.write(html);
-    w.document.close();
-    setTimeout(()=>w.print(),900); // dar tiempo a que cargue el logo
+    await armarPdf(html, `income-report-porta-al-sole`);
   };
 
-  const exportUnitPDF = () => {
+  const exportUnitPDF = async () => {
     const allTasksUnit = tasks.filter(t=>t.unitId===selU);
     const active = allTasksUnit.filter(t=>t.status!=='completado');
     const done   = allTasksUnit.filter(t=>t.status==='completado');
@@ -870,10 +867,7 @@ function UnitsScreen() {
     </div>
     </body></html>`;
 
-    const w = window.open('','_blank');
-    w.document.write(html);
-    w.document.close();
-    setTimeout(()=>w.print(), 500);
+    await armarPdf(html, `informe-${String(name).replace(/\s+/g,'-')}`);
   };
 
   const alertColor = {urgent:'var(--urgent)',active:'var(--gold)',ok:'var(--done)'};
@@ -2076,6 +2070,12 @@ function UnitsScreen() {
 
       {showNew&&<NewTaskModal onClose={()=>setShowNew(false)} onSaved={()=>{setShowNew(false);reloadTasks();}} defaultUnitId={(selU==='ALL'||selU==='GRID')?undefined:selU}/>}
       {editT&&<TaskDetailModal task={editT} onClose={()=>setEditT(null)} onUpdated={()=>{setEditT(null);reloadTasks();}}/>}
+      {pdfBusy&&(
+        <div role="status" style={{position:'fixed',left:'50%',bottom:'calc(var(--nav-h) + 22px)',transform:'translateX(-50%)',zIndex:990,background:'#1f170c',color:'#f6f1e9',borderRadius:22,padding:'11px 18px',fontSize:13.5,fontWeight:600,boxShadow:'0 6px 20px rgba(0,0,0,.3)',whiteSpace:'nowrap'}}>
+          Preparando el PDF…
+        </div>
+      )}
+      <PdfListo p={pdfListo} onClose={()=>setPdfListo(null)}/>
     </div>
   );
 }

@@ -1,8 +1,10 @@
 // src/pantallas/ReservationsScreen.jsx — Porta al Sole (separado de App.jsx el 2026-11-30, sin cambios de funcionamiento)
+// 2026-12-01: el reporte mensual sale como PDF de verdad (antes abría la ventana de imprimir).
 // 2026-12-01 (etapa 4): diseño nuevo (encabezado oscuro, filtros en pastillas, tarjetas y botones más grandes). Mismo funcionamiento.
 // 2026-12-01: el cuadro de ocupación pasa a tarjetas (punto de color, «Ocupada · sale X», «Llega en N días», huésped).
 import React, { useState, useEffect, useCallback, createContext, useContext } from 'react';
 import { API, NO_OPERATIVAS, UNIDADES_VENDIDAS, UNIT_IDS, aNumero, esNoOperativa, isoLocal, parseHostawayCSV, parseHostawayCancellationsCSV, soloDecimal, uname, unameV, unidadActivaEn, unidadesDeListado, useAuth, vendidaHoy } from '../nucleo.jsx';
+import { htmlAPdf, entregarPdf, bajarHtml, PdfListo } from '../pdfDesdeHtml.jsx';
 
 // Días de ese mes (y, m = 0-11) en que la unidad fue tuya
 const diasActivosMes = (uid, y, m) => {
@@ -471,6 +473,15 @@ const parseQBIncomeCSV = (csvText) => {
 /* RESERVATIONS SCREEN */
 function ReservationsScreen() {
   const { user, reservations, setReservations, saveReservations, cancellations, setCancellations, saveCancellations, tasks:allTasks, expenses, fetchExpenses, addExpense, deleteExpense, updateExpense, deleteExpensesRange } = useAuth();
+  const [pdfListo, setPdfListo] = useState(null);   // PDF listo para compartir (celular)
+  const [pdfBusy,  setPdfBusy]  = useState(false);
+  // Arma el PDF a partir del informe; si falla, baja la versión web como antes
+  const armarPdf = async (html, nombre) => {
+    setPdfBusy(true);
+    try { entregarPdf(await htmlAPdf(html), nombre+'.pdf', setPdfListo); }
+    catch (e) { alert('No se pudo armar el PDF; se descarga la versión web.'); bajarHtml(html, nombre+'.html'); }
+    setPdfBusy(false);
+  };
   const tasks = allTasks || [];
   const now = new Date();
   const isAdmin = user?.username === 'admin';
@@ -1761,7 +1772,7 @@ function ReservationsScreen() {
               <div style={{fontSize:12,fontWeight:700,color:'var(--text)'}}>Reporte mensual</div>
               <div style={{fontSize:10,color:'var(--muted)',marginTop:2}}>PDF completo de ocupación, reservas y mantenimiento</div>
             </div>
-            <button onClick={()=>{
+            <button disabled={pdfBusy} onClick={async ()=>{
               const y = typeof selYear==='number'?selYear:now.getFullYear();
               const m = selMonth!==null?selMonth:now.getMonth();
               const mStart = new Date(y,m,1);
@@ -1804,7 +1815,7 @@ function ReservationsScreen() {
               </table>`:''}
               <div style="margin-top:32px;padding-top:16px;border-top:1px solid #e8e0d0;font-size:10px;color:#ccc;text-align:center">Porta Al Sole Condos · Sistema de Mantenimiento</div>
               </body></html>`;
-              const w=window.open('','_blank'); w.document.write(html); w.document.close(); setTimeout(()=>w.print(),500);
+              await armarPdf(html, `reporte-reservas-${y}-${String(m+1).padStart(2,'0')}`);
             }} style={{background:'var(--gold)',color:'#1a1208',border:'none',borderRadius:9,padding:'9px 14px',fontSize:11,fontWeight:800,cursor:'pointer',flexShrink:0,whiteSpace:'nowrap'}}>
               PDF {MONTHS[selMonth!==null?selMonth:now.getMonth()]} {typeof selYear==='number'?selYear:now.getFullYear()}
             </button>
@@ -2336,6 +2347,12 @@ function ReservationsScreen() {
           </div>
         </div>
       )}
+      {pdfBusy&&(
+        <div role="status" style={{position:'fixed',left:'50%',bottom:'calc(var(--nav-h) + 22px)',transform:'translateX(-50%)',zIndex:990,background:'#1f170c',color:'#f6f1e9',borderRadius:22,padding:'11px 18px',fontSize:13.5,fontWeight:600,boxShadow:'0 6px 20px rgba(0,0,0,.3)',whiteSpace:'nowrap'}}>
+          Preparando el PDF…
+        </div>
+      )}
+      <PdfListo p={pdfListo} onClose={()=>setPdfListo(null)}/>
     </div>
   );
 }

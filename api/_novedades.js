@@ -7,6 +7,17 @@
 
 export const NOVEDADES = [
   {
+    id: 13,
+    fecha: '2026-12-01',
+    para: 'todos',
+    titulo: 'Más informes en PDF',
+    puntos: [
+      'El reporte mensual de Reservas y los informes de cada unidad (mantenimiento e ingresos) ahora salen como PDF de verdad.',
+      'Ya no se abre la ventana de imprimir: en el celular aparece «Compartir / Guardar».',
+      'Mientras se arma el PDF, abajo aparece «Preparando el PDF…».',
+    ],
+  },
+  {
     id: 11,
     fecha: '2026-12-01',
     para: 'todos',

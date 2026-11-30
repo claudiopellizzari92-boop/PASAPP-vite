@@ -45,6 +45,9 @@ export async function htmlAPdf(html, { ancho = 794, margenMm = 8 } = {}) {
     try { await Promise.race([d.fonts?.ready, esperar(3000)]); } catch (e) {}
 
     const raiz = d.documentElement;
+    // Con la ventana bajita, scrollHeight mide solo el contenido (si no, suma la altura de la ventana y sale una hoja en blanco)
+    iframe.style.height = '10px';
+    await esperar(30);
     const altoTotal = Math.ceil(Math.max(raiz.scrollHeight, d.body.scrollHeight));
     iframe.style.height = altoTotal + 'px';
     await esperar(60);
