@@ -29,6 +29,10 @@
     {
       "path": "/api/daily",
       "schedule": "0 9 * * *"
+    },
+    {
+      "path": "/api/respaldo",
+      "schedule": "0 8 * * 0"
     }
   ]
 }

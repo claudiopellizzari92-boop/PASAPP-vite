@@ -7,6 +7,17 @@
 
 export const NOVEDADES = [
   {
+    id: 15,
+    fecha: '2026-12-01',
+    para: 'supervisor',
+    titulo: 'Copias de seguridad automáticas',
+    puntos: [
+      'Cada domingo la app guarda una copia de toda la base de datos (tareas, registros, reservas, gastos, facturas, accesos…), fuera de Supabase.',
+      'Se guardan las últimas 8 semanas.',
+      'En Más → Usuarios → «Copias de seguridad» puedes ver las copias, hacer una en el momento y descargarlas.',
+    ],
+  },
+  {
     id: 14,
     fecha: '2026-12-01',
     para: 'todos',
