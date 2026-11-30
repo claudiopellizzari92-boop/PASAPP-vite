@@ -1,23 +1,18 @@
-// api/pines.js — Cambio mensual del PIN de la puerta de cada casa — v1.0 (2026-12-01)
+// api/pines.js — Cambio mensual del PIN de la puerta de cada casa — v1.2 (2026-12-01)
 //
 // Cada mes se genera un PIN nuevo al azar (0000–9999) para cada casa que se alquila.
 // Ricardo lo cambia en la cerradura el primer día que la casa queda libre (la app se
-// lo indica según las reservas) y toca «Ya lo cambié». En ese momento:
-//   1. se guarda el PIN nuevo en los accesos de la unidad (servidor de Render), y
-//   2. se envía por correo a Bocobay, desde la cuenta de Gmail configurada.
+// lo indica según las reservas) y toca «Ya lo cambié»: se guarda el PIN nuevo en los
+// accesos de la unidad (servidor de Render). Después le avisa a Bocobay por WhatsApp
+// desde su teléfono (la app arma el mensaje) y queda anotado que avisó.
+// v1.1: sin correo automático; el aviso a Bocobay es por WhatsApp.
+// v1.2: un solo WhatsApp con todas las casas cambiadas que falta avisar.
 //
 //   GET                               → PINes del mes (se generan solos la primera vez)
-//   POST {accion:'confirmar', unitId} → guarda el PIN en la unidad y avisa a Bocobay
-//   POST {accion:'reenviar',  unitId} → vuelve a mandar el correo (solo Claudio)
+//   POST {accion:'confirmar', unitId} → guarda el PIN en la unidad
+//   POST {accion:'avisado', unitIds:[…]} → anota que ya se le avisó a Bocobay por WhatsApp (varias casas en un solo mensaje)
 //   POST {accion:'nuevo',     unitId} → genera otro PIN para esa casa (solo Claudio, si aún no se cambió)
-//
-// Variables de entorno (Vercel → Settings → Environment Variables):
-//   GMAIL_USER          cuenta de Gmail que envía (la de Claudio)
-//   GMAIL_APP_PASSWORD  contraseña de aplicación de 16 letras de esa cuenta
-//   BOCOBAY_EMAIL       correo(s) de Bocobay; si son varios, separados por coma
-//   PIN_EMAIL_CC        (opcional) copia a otros correos, separados por coma
 import crypto from 'node:crypto';
-import nodemailer from 'nodemailer';
 import { kv, hayKV, hoyAruba, usuarioDe } from './_kv.js';
 
 const API = 'https://porta-al-sole-api.onrender.com/api';
@@ -85,40 +80,6 @@ async function asegurarMes(mes, hoy, token) {
   return leerMes(mes);
 }
 
-const correoConfigurado = () => !!(process.env.GMAIL_USER && process.env.GMAIL_APP_PASSWORD && process.env.BOCOBAY_EMAIL);
-
-async function enviarCorreo({ unitId, pin, por, cuando }) {
-  if (!correoConfigurado()) return 'sin-config';
-  const casa = `PAS ${unitId}`;
-  const fecha = new Intl.DateTimeFormat('es', { timeZone: 'America/Aruba', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(cuando));
-  const transporte = nodemailer.createTransport({
-    service: 'gmail',
-    auth: { user: process.env.GMAIL_USER, pass: process.env.GMAIL_APP_PASSWORD.replace(/\s+/g, '') },
-  });
-  await transporte.sendMail({
-    from: `Porta al Sole <${process.env.GMAIL_USER}>`,
-    to: process.env.BOCOBAY_EMAIL,
-    cc: process.env.PIN_EMAIL_CC || undefined,
-    subject: `Porta al Sole · ${casa} · nuevo PIN de la puerta`,
-    text:
-      `Hola equipo de Bocobay:\n\n` +
-      `El PIN de la puerta de ${casa} cambió.\n\n` +
-      `PIN nuevo: ${pin}\n\n` +
-      `Vale desde el ${fecha} (cambiado en la cerradura por ${por}). El PIN anterior ya no funciona.\n` +
-      `Por favor úsenlo para los próximos huéspedes de ${casa}.\n\n` +
-      `Gracias,\nPorta al Sole`,
-    html:
-      `<div style="font-family:Arial,sans-serif;color:#1a1208;max-width:480px">` +
-      `<p>Hola equipo de Bocobay:</p>` +
-      `<p>El PIN de la puerta de <b>${casa}</b> cambió.</p>` +
-      `<p style="font-size:30px;font-weight:bold;letter-spacing:6px;background:#f7f2eb;border:1px solid #e4d9c8;border-radius:10px;padding:14px 18px;display:inline-block;margin:6px 0">${pin}</p>` +
-      `<p>Vale desde el <b>${fecha}</b> (cambiado en la cerradura por ${por}). El PIN anterior ya no funciona.<br>` +
-      `Por favor úsenlo para los próximos huéspedes de ${casa}.</p>` +
-      `<p>Gracias,<br>Porta al Sole</p></div>`,
-  });
-  return 'enviado';
-}
-
 export default async function handler(req, res) {
   const u = await usuarioDe(req);
   if (!u) return res.status(401).json({ error: 'No autenticado' });
@@ -130,15 +91,33 @@ export default async function handler(req, res) {
 
   try {
     if (req.method === 'GET') {
-      if (mes < PRIMER_MES) return res.status(200).json({ mes, pines: [], correo: correoConfigurado() });
+      if (mes < PRIMER_MES) return res.status(200).json({ mes, pines: [] });
       const datos = await asegurarMes(mes, hoy, u.token);
       const activas = new Set(casasActivas(hoy).map(String));
       const pines = Object.values(datos).filter(p => activas.has(String(p.unitId))).sort((a, b) => a.unitId - b.unitId);
-      return res.status(200).json({ mes, nombreMes: nombreMes(mes), pines, correo: correoConfigurado() });
+      return res.status(200).json({ mes, nombreMes: nombreMes(mes), pines });
     }
 
     if (req.method !== 'POST') return res.status(405).json({ error: 'Método no permitido' });
     const body = typeof req.body === 'string' ? JSON.parse(req.body) : (req.body || {});
+
+    // Aviso a Bocobay: puede incluir varias casas en un mismo WhatsApp
+    if (body.accion === 'avisado') {
+      const ids = (Array.isArray(body.unitIds) ? body.unitIds : [body.unitId]).map(Number).filter(Boolean);
+      const fecha = new Date().toISOString(), anotadas = [];
+      for (const id of ids) {
+        const v = await kv('HGET', `pines:${mes}`, String(id));
+        if (!v) continue;
+        const reg = JSON.parse(v);
+        if (!reg.confirmado || reg.confirmado.avisado) continue;
+        reg.confirmado.avisado = { fecha, por: u.nombre };
+        await kv('HSET', `pines:${mes}`, String(id), JSON.stringify(reg));
+        anotadas.push(id);
+      }
+      if (anotadas.length) await kv('LPUSH', 'pines:registro', JSON.stringify({ fecha, mes, unitIds: anotadas, accion: 'avisado por WhatsApp', por: u.nombre }));
+      return res.status(200).json({ ok: true, anotadas });
+    }
+
     const unitId = Number(body.unitId);
     const v = await kv('HGET', `pines:${mes}`, String(unitId));
     if (!v) return res.status(404).json({ error: 'Esa casa no tiene PIN nuevo este mes' });
@@ -154,33 +133,10 @@ export default async function handler(req, res) {
       });
       if (!r.ok) return res.status(500).json({ error: `No se pudo guardar el PIN en la unidad (${r.status}). Prueba de nuevo.` });
       const cuando = new Date().toISOString();
-      p.confirmado = { fecha: cuando, por: u.nombre, correo: 'pendiente' };
+      p.confirmado = { fecha: cuando, por: u.nombre, avisado: null };
       await guardar(p);
-      // 2) Avisar a Bocobay
-      let correo, errorCorreo = '';
-      try { correo = await enviarCorreo({ unitId, pin: p.pin, por: u.nombre, cuando }); }
-      catch (e) { correo = 'error'; errorCorreo = e.message; }
-      p.confirmado.correo = correo;
-      if (correo === 'enviado') p.confirmado.correoFecha = new Date().toISOString();
-      await guardar(p);
-      await kv('LPUSH', 'pines:registro', JSON.stringify({ fecha: cuando, mes, unitId, accion: 'confirmado', por: u.nombre, correo }));
-      const mensaje = correo === 'enviado' ? `PAS ${unitId}: PIN guardado y enviado a Bocobay`
-        : correo === 'sin-config' ? `PAS ${unitId}: PIN guardado. Falta configurar el correo de Bocobay, avísale a Claudio.`
-        : `PAS ${unitId}: PIN guardado, pero el correo a Bocobay falló (${errorCorreo}). Claudio puede reenviarlo.`;
-      return res.status(200).json({ ok: true, registro: p, correo, mensaje });
-    }
-
-    if (body.accion === 'reenviar') {
-      if (!u.esAdmin) return res.status(403).json({ error: 'Solo Claudio puede reenviar' });
-      if (!p.confirmado) return res.status(400).json({ error: 'Primero hay que confirmar el cambio en la cerradura' });
-      let correo, errorCorreo = '';
-      try { correo = await enviarCorreo({ unitId, pin: p.pin, por: p.confirmado.por, cuando: p.confirmado.fecha }); }
-      catch (e) { correo = 'error'; errorCorreo = e.message; }
-      p.confirmado.correo = correo;
-      if (correo === 'enviado') p.confirmado.correoFecha = new Date().toISOString();
-      await guardar(p);
-      return res.status(200).json({ ok: correo === 'enviado', registro: p, correo,
-        mensaje: correo === 'enviado' ? `PAS ${unitId}: correo reenviado a Bocobay` : correo === 'sin-config' ? 'Falta configurar el correo (variables GMAIL_USER, GMAIL_APP_PASSWORD y BOCOBAY_EMAIL en Vercel)' : `El correo falló: ${errorCorreo}` });
+      await kv('LPUSH', 'pines:registro', JSON.stringify({ fecha: cuando, mes, unitId, accion: 'confirmado', por: u.nombre }));
+      return res.status(200).json({ ok: true, registro: p, mensaje: `PAS ${unitId}: PIN guardado. Cuando termines los cambios de hoy, avisa a Bocobay con un solo WhatsApp.` });
     }
 
     if (body.accion === 'nuevo') {

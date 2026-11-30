@@ -1,10 +1,15 @@
-// src/CambioPin.jsx — Porta al Sole · 2026-12-01
+// src/CambioPin.jsx — Porta al Sole · 2026-12-01 (v1.2)
 // Cambio mensual del PIN de la puerta de cada casa (lo ven Claudio y Ricardo).
 //   <TarjetaPines/>       tarjeta del Inicio: qué casas faltan, qué día conviene cambiar cada una y el PIN nuevo
 //   <AvisoPinUnidad uid/> aviso dentro de la ficha de la unidad
-// Al tocar «Ya lo cambié», el servidor (api/pines.js) guarda el PIN en la unidad y lo
-// envía por correo a Bocobay. El día sugerido es el primero en que la casa no tiene
-// un huésped durmiendo (un día de salida o de llegada sirve: se cambia entre huéspedes).
+// Pasos para Ricardo:
+//   1. Pone el PIN nuevo en la cerradura y toca «Ya lo cambié» → se guarda en la unidad (api/pines.js).
+//   2. Cuando termina los cambios del día, toca «Avisar por WhatsApp» → se abre WhatsApp con
+//      UN mensaje con todos los PIN nuevos; elige el chat de Bocobay y lo envía. Queda anotado.
+// El día sugerido es el primero en que la casa no tiene un huésped durmiendo (un día de
+// salida o de llegada sirve: se cambia entre huéspedes).
+// v1.1: sin correo automático; el aviso a Bocobay es por WhatsApp.
+// v1.2: un solo WhatsApp con todas las casas cambiadas que falta avisar (no uno por casa).
 import React, { useState, useEffect, useCallback } from 'react';
 import { uname, useAuth } from './nucleo.jsx';
 
@@ -30,6 +35,24 @@ export function diaSugerido(uid, reservations) {
   return { fecha: null, hoy: false, dias: 99, nota: 'sin un día libre en 60 días' };
 }
 
+// Enlace de WhatsApp con un solo mensaje para todas las casas que falta avisar
+// (sin número: WhatsApp deja elegir el chat de Bocobay)
+const fDia = iso => new Date(iso).toLocaleDateString('es', { day: 'numeric', month: 'long' });
+export function enlaceWhatsApp(lista, nombre) {
+  const hoyTxt = new Date().toDateString();
+  const linea = p => {
+    const cuando = p.confirmado?.fecha && new Date(p.confirmado.fecha).toDateString() !== hoyTxt ? ` (cambiado el ${fDia(p.confirmado.fecha)})` : '';
+    return `• ${uname(p.unitId)}: ${p.pin}${cuando}`;
+  };
+  const una = lista.length === 1;
+  const texto = `Hola, les escribe ${nombre || 'Ricardo'} de Porta al Sole.\n` +
+    (una ? `Cambié el PIN de la puerta de esta casa:\n\n` : `Cambié el PIN de la puerta de estas ${lista.length} casas:\n\n`) +
+    lista.map(linea).join('\n') + '\n\n' +
+    (una ? `El anterior ya no funciona. Por favor úsenlo para los próximos huéspedes.\n¿Me confirman que lo recibieron? Gracias.`
+         : `Los anteriores ya no funcionan. Por favor úsenlos para los próximos huéspedes.\n¿Me confirman que los recibieron? Gracias.`);
+  return `https://wa.me/?text=${encodeURIComponent(texto)}`;
+}
+
 export function usePines() {
   const { user, token } = useAuth();
   const puede = CON_ACCESO.includes(user?.username);
@@ -44,26 +67,40 @@ export function usePines() {
   useEffect(() => { cargar(); }, [cargar]);
   useEffect(() => { const f = () => cargar(); window.addEventListener(EVENTO, f); return () => window.removeEventListener(EVENTO, f); }, [cargar]);
   const accion = useCallback(async (accion, unitId) => {
-    const r = await fetch('/api/pines', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ accion, unitId }) });
+    const r = await fetch('/api/pines', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(Array.isArray(unitId) ? { accion, unitIds: unitId } : { accion, unitId }) });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.error || `Error ${r.status}`);
     window.dispatchEvent(new Event(EVENTO));
     if (accion === 'confirmar') window.dispatchEvent(new Event('ps:accesos-cambio'));
     return d;
   }, [token]);
-  return { puede, datos, accion, esAdmin: user?.username === 'admin' };
+  return { puede, datos, accion, esAdmin: user?.username === 'admin', nombre: user?.displayName || user?.username };
 }
 
 // Confirmación con el PIN a la vista, para que no se toque por error
 async function confirmarCambio(accion, p, setMsg, setBusy) {
-  if (!window.confirm(`¿Ya pusiste el PIN ${p.pin} en la cerradura de ${uname(p.unitId)}?\n\nSe guardará en la app y se enviará a Bocobay.`)) return;
+  if (!window.confirm(`¿Ya pusiste el PIN ${p.pin} en la cerradura de ${uname(p.unitId)}?\n\nSe guardará en la app. Después le avisas a Bocobay por WhatsApp.`)) return;
   setBusy(p.unitId);
-  try { const d = await accion('confirmar', p.unitId); setMsg({ ok: d.correo === 'enviado', txt: d.mensaje }); }
+  try { const d = await accion('confirmar', p.unitId); setMsg({ ok: true, txt: d.mensaje }); }
   catch (e) { setMsg({ ok: false, txt: e.message }); }
   setBusy(null);
 }
 
 const btnOk = { height: 40, padding: '0 14px', border: 'none', borderRadius: 11, background: 'var(--gold)', color: '#1a1208', fontWeight: 700, fontSize: 13, cursor: 'pointer', flexShrink: 0, fontFamily: 'var(--sans)' };
+const btnWa = { ...btnOk, background: '#25a244', color: '#fff', display: 'inline-flex', alignItems: 'center', gap: 6, textDecoration: 'none', boxSizing: 'border-box' };
+
+// Botón verde: abre WhatsApp con todas las casas que falta avisar (toque directo, así el
+// iPhone no lo bloquea) y las anota como avisadas
+function BotonWhatsApp({ lista, nombre, accion, setMsg, alto = 44, ancho }) {
+  if (!lista.length) return null;
+  return (
+    <a href={enlaceWhatsApp(lista, nombre)} target="_blank" rel="noopener noreferrer" style={{ ...btnWa, height: alto, justifyContent: 'center', ...(ancho ? { width: '100%' } : {}) }}
+      onClick={() => { setTimeout(() => { accion('avisado', lista.map(p => p.unitId)).catch(e => setMsg({ ok: false, txt: e.message })); }, 400); }}>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 00-8.6 15.1L2 22l5-1.3A10 10 0 1012 2zm0 18.2a8.2 8.2 0 01-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1112 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8s-.4-.1-.6.1-.7.8-.8 1-.3.2-.5.1a6.7 6.7 0 01-3.3-2.9c-.2-.4.2-.4.7-1.3a.4.4 0 000-.4l-.8-1.9c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 00-.7.3 3 3 0 00-.9 2.2 5.2 5.2 0 001.1 2.8 11.9 11.9 0 004.6 4c1.7.7 2.4.8 3.2.7a2.8 2.8 0 001.8-1.3 2.3 2.3 0 00.2-1.3c-.1-.1-.3-.2-.5-.3z"/></svg>
+      {lista.length > 1 ? `Avisar a Bocobay (${lista.length} casas)` : 'Avisar a Bocobay por WhatsApp'}
+    </a>
+  );
+}
 
 function Aviso({ msg, onClose }) {
   if (!msg) return null;
@@ -78,7 +115,7 @@ function Aviso({ msg, onClose }) {
 
 export function TarjetaPines() {
   const { reservations } = useAuth();
-  const { puede, datos, accion, esAdmin } = usePines();
+  const { puede, datos, accion, nombre } = usePines();
   const [busy, setBusy] = useState(null);
   const [msg, setMsg] = useState(null);
   const [verTodo, setVerTodo] = useState(false);
@@ -87,8 +124,8 @@ export function TarjetaPines() {
   const pend = datos.pines.filter(p => !p.confirmado).map(p => ({ ...p, dia: diaSugerido(p.unitId, reservations) }))
     .sort((a, b) => a.dia.dias - b.dia.dias || a.unitId - b.unitId);
   const listos = datos.pines.filter(p => p.confirmado);
-  const fallidos = listos.filter(p => p.confirmado.correo !== 'enviado');
-  if (!pend.length && !fallidos.length) return null;   // todo listo este mes
+  const porAvisar = listos.filter(p => !p.confirmado.avisado);
+  if (!pend.length && !porAvisar.length) return null;   // todo listo este mes
 
   const deHoy = pend.filter(p => p.dia.hoy), luego = pend.filter(p => !p.dia.hoy);
   const fila = p => (
@@ -102,7 +139,7 @@ export function TarjetaPines() {
       </div>
       <button disabled={busy === p.unitId} onClick={() => confirmarCambio(accion, p, setMsg, setBusy)}
         style={{ ...btnOk, opacity: busy === p.unitId ? .6 : 1, background: p.dia.hoy ? 'var(--gold)' : 'var(--surface)', border: p.dia.hoy ? 'none' : '1.5px solid var(--border)', color: p.dia.hoy ? '#1a1208' : 'var(--text)' }}>
-        {busy === p.unitId ? 'Enviando…' : 'Ya lo cambié'}
+        {busy === p.unitId ? 'Guardando…' : 'Ya lo cambié'}
       </button>
     </div>
   );
@@ -116,13 +153,27 @@ export function TarjetaPines() {
       <div style={{ height: 6, borderRadius: 3, background: 'var(--border)', overflow: 'hidden' }}>
         <div style={{ height: '100%', width: `${listos.length / datos.pines.length * 100}%`, background: 'var(--done)', borderRadius: 3 }} />
       </div>
-      {!datos.correo && esAdmin && (
-        <div style={{ fontSize: 12, color: 'var(--urgent)', fontWeight: 600 }}>⚠ Falta configurar el correo de Bocobay en Vercel: los PIN se guardan, pero no se envían.</div>
-      )}
       <Aviso msg={msg} onClose={() => setMsg(null)} />
-      {deHoy.length > 0
+
+      {/* Cambiados que todavía no se avisaron a Bocobay: un solo WhatsApp para todos */}
+      {porAvisar.length > 0 && (
+        <div style={{ background: 'rgba(37,162,68,.08)', border: '1px solid rgba(37,162,68,.3)', borderRadius: 12, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 8, marginTop: 2 }}>
+          <div style={{ fontSize: 13, color: 'var(--text)', fontWeight: 700 }}>Falta avisar a Bocobay ({porAvisar.length})</div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+            {porAvisar.map(p => (
+              <span key={p.unitId} style={{ fontSize: 12.5, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, padding: '3px 8px', color: 'var(--text)' }}>
+                {uname(p.unitId)} <b style={{ fontFamily: 'monospace', letterSpacing: 1, color: 'var(--gold)' }}>{p.pin}</b>
+              </span>
+            ))}
+          </div>
+          {pend.some(p => p.dia.hoy) && <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>Si te faltan casas de hoy, cámbialas primero: así va todo en un solo mensaje.</div>}
+          <BotonWhatsApp lista={porAvisar} nombre={nombre} accion={accion} setMsg={setMsg} ancho />
+        </div>
+      )}
+
+      {pend.length > 0 && (deHoy.length > 0
         ? <div style={{ fontSize: 13, color: 'var(--text)', fontWeight: 600, marginTop: 2 }}>Para cambiar hoy ({deHoy.length})</div>
-        : pend.length > 0 && <div style={{ fontSize: 13, color: 'var(--muted)', marginTop: 2 }}>Hoy ninguna casa queda libre. Próximo cambio: {uname(pend[0].unitId)}, {pend[0].dia.fecha ? fCorta(pend[0].dia.fecha) : '—'}.</div>}
+        : <div style={{ fontSize: 13, color: 'var(--muted)', marginTop: 2 }}>Hoy ninguna casa queda libre. Próximo cambio: {uname(pend[0].unitId)}, {pend[0].dia.fecha ? fCorta(pend[0].dia.fecha) : '—'}.</div>)}
       {(verTodo ? deHoy : deHoy.slice(0, 3)).map(fila)}
       {(deHoy.length > 3 || luego.length > 0) && (
         <>
@@ -133,31 +184,41 @@ export function TarjetaPines() {
           {verTodo && luego.map(fila)}
         </>
       )}
-      {esAdmin && fallidos.map(p => (
-        <div key={'f' + p.unitId} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 0', borderTop: '1px solid var(--border)' }}>
-          <div style={{ flex: 1, fontSize: 13, color: 'var(--urgent)', fontWeight: 600 }}>{uname(p.unitId)}: cambiado, pero el correo no salió</div>
-          <button disabled={busy === p.unitId} onClick={async () => { setBusy(p.unitId); try { const d = await accion('reenviar', p.unitId); setMsg({ ok: d.ok, txt: d.mensaje }); } catch (e) { setMsg({ ok: false, txt: e.message }); } setBusy(null); }}
-            style={{ ...btnOk, background: 'var(--surface)', border: '1.5px solid var(--border)', color: 'var(--text)' }}>{busy === p.unitId ? 'Enviando…' : 'Reenviar'}</button>
-        </div>
-      ))}
     </div>
   );
 }
 
 export function AvisoPinUnidad({ uid }) {
   const { reservations } = useAuth();
-  const { puede, datos, accion, esAdmin } = usePines();
+  const { puede, datos, accion, esAdmin, nombre } = usePines();
   const [busy, setBusy] = useState(null);
   const [msg, setMsg] = useState(null);
   if (!puede || !datos || !Array.isArray(datos.pines)) return null;
   const p = datos.pines.find(x => Number(x.unitId) === Number(uid));
   if (!p) return null;
+  const caja = { background: 'var(--surface)', borderRadius: 16, padding: '12px 14px', marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 };
+
+  // Ya cambiado: falta (o no) el aviso por WhatsApp
   if (p.confirmado) {
-    return msg ? <div style={{ marginTop: 10 }}><Aviso msg={msg} onClose={() => setMsg(null)} /></div> : null;
+    if (p.confirmado.avisado) return msg ? <div style={{ marginTop: 10 }}><Aviso msg={msg} onClose={() => setMsg(null)} /></div> : null;
+    return (
+      <div style={{ ...caja, border: '1.5px solid #25a244' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: 12, color: 'var(--muted)' }}>🔑 PIN de {datos.nombreMes} · ya está en la cerradura</div>
+            <div style={{ fontFamily: 'monospace', fontSize: 24, fontWeight: 700, letterSpacing: 4, color: 'var(--text)' }}>{p.pin}</div>
+            <div style={{ fontSize: 12, color: 'var(--muted)' }}>Falta avisarle a Bocobay{(() => { const n = datos.pines.filter(x => x.confirmado && !x.confirmado.avisado).length; return n > 1 ? ` (va junto con ${n - 1} casa${n > 2 ? 's' : ''} más)` : ''; })()}</div>
+          </div>
+          <BotonWhatsApp lista={datos.pines.filter(x => x.confirmado && !x.confirmado.avisado)} nombre={nombre} accion={accion} setMsg={setMsg} />
+        </div>
+        <Aviso msg={msg} onClose={() => setMsg(null)} />
+      </div>
+    );
   }
+
   const dia = diaSugerido(p.unitId, reservations);
   return (
-    <div style={{ background: 'var(--surface)', border: `1.5px solid ${dia.hoy ? 'var(--gold)' : 'var(--border)'}`, borderRadius: 16, padding: '12px 14px', marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+    <div style={{ ...caja, border: `1.5px solid ${dia.hoy ? 'var(--gold)' : 'var(--border)'}` }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontSize: 12, color: 'var(--muted)' }}>🔑 PIN nuevo de {datos.nombreMes}</div>
@@ -167,7 +228,7 @@ export function AvisoPinUnidad({ uid }) {
           </div>
         </div>
         <button disabled={busy === p.unitId} onClick={() => confirmarCambio(accion, p, setMsg, setBusy)} style={{ ...btnOk, height: 44, opacity: busy ? .6 : 1 }}>
-          {busy ? 'Enviando…' : 'Ya lo cambié'}
+          {busy ? 'Guardando…' : 'Ya lo cambié'}
         </button>
       </div>
       {esAdmin && (

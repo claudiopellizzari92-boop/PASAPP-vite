@@ -15,7 +15,8 @@ export const NOVEDADES = [
       'Cada mes la app genera un PIN nuevo al azar para la puerta de cada casa.',
       'En el Inicio aparece «PIN del mes»: qué casas cambiar hoy y el PIN nuevo de cada una.',
       'La app sugiere el día: el primero en que la casa queda libre, para no dejar afuera a ningún huésped.',
-      'Después de ponerlo en la cerradura, toca «Ya lo cambié»: se guarda en la unidad y se envía por correo a Bocobay automáticamente.',
+      'Después de ponerlo en la cerradura, toca «Ya lo cambié»: se guarda en la unidad.',
+      'Cuando termines los cambios del día, toca el botón verde «Avisar a Bocobay»: se abre WhatsApp con UN solo mensaje con todos los PIN nuevos; eliges el chat de Bocobay y lo envías.',
     ],
   },
   {
