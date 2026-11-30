@@ -1,3 +1,4 @@
+// src/App.jsx — Porta al Sole — 2026-11-30: el asistente recibe la pestaña activa (botones de Resumen y Por aprobar en Inicio)
 // src/App.jsx — Porta al Sole — 2026-11-24: las facturas se descargan como PDF real (también en iPhone)
 // 2026-11-20: casillas para elegir qué facturas descargar
 import React, { useState, useEffect, useCallback, createContext, useContext } from 'react';
@@ -9562,7 +9563,7 @@ function App() {
       <div style={{flex:1,overflow:'hidden',display:'flex',flexDirection:'column'}}>
         {screens[tab]||screens.tasks}
       </div>
-      <AgentChat token={token} onChanged={()=>fetchTasks(true)}/>
+      <AgentChat token={token} tab={tab} onChanged={()=>fetchTasks(true)}/>
       <nav className="nav">
         {tabs.map(t=>(
           <button key={t.id} className={`nav-item ${tab===t.id?'active':''}`}

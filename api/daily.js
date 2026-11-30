@@ -1,4 +1,6 @@
-// api/daily.js — Agente autónomo de Porta al Sole: resumen diario + patrones por Telegram — v3.3
+// api/daily.js — Agente autónomo de Porta al Sole: resumen diario + patrones (se muestra en la app) — v4.0
+// v4.0: el resumen se GUARDA para verlo en la app (popup diario); el preventivo de A/C deja PROPUESTAS que
+//       Claudio o Ricardo aprueban o posponen; Telegram apagado salvo TELEGRAM_ACTIVO=si
 // v3.3: + envía por Telegram las novedades de la app que aún no se mandaron (ver api/_novedades.js)
 // v3.2: + mensaje diario propio para Ricardo (variable TELEGRAM_CHAT_ID_RICARDO)
 // v3.1: el preventivo de A/C mira solo el TÍTULO e ignora las verificaciones de entrada/salida/cambio
@@ -15,11 +17,13 @@
 //   TELEGRAM_CHAT_ID     tu chat id de Telegram
 //   TELEGRAM_CHAT_ID_RICARDO  chat id de Ricardo (opcional: si no está, no se le envía nada)
 //   CRON_SECRET          clave para que nadie más pueda ejecutarlo
-//   PREVENTIVO_CREAR     "si" para que el agente CREE las tareas de A/C (sin ella, solo informa = modo prueba)
+//   TELEGRAM_ACTIVO      "si" para volver a mandar también por Telegram (por defecto, solo en la app)
+//   KV_REST_API_URL / KV_REST_API_TOKEN  base de datos donde se guardan resúmenes y propuestas
 // Pruebas a mano:  /api/daily?secret=...            → resumen diario
 //                  /api/daily?secret=...&mensual=1  → además, el reporte mensual del mes anterior
 
 import { enviarNovedadesTelegram } from './novedades.js';
+import { kv, hayKV } from './_kv.js';
 
 export const config = { maxDuration: 60 };
 
@@ -100,7 +104,9 @@ function partir(text, max = 3800) {
   return partes;
 }
 
+const telegramActivo = () => String(process.env.TELEGRAM_ACTIVO || '').toLowerCase() === 'si' && !!process.env.TELEGRAM_BOT_TOKEN;
 async function telegram(text, chatId = process.env.TELEGRAM_CHAT_ID) {
+  if (!telegramActivo() || !chatId) return; // Telegram apagado: todo se ve en la app
   for (const parte of partir(text)) {
     const r = await fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
       method: 'POST',
@@ -339,27 +345,26 @@ function analizarPreventivo(tasks, hoy) {
   return lista;
 }
 
-async function ejecutarPreventivo(token, lista, hoy) {
-  const crear = String(process.env.PREVENTIVO_CREAR || '').toLowerCase() === 'si';
-  const porCrear = lista.filter(x => x.estado === 'toca crear');
-  const creadas = [];
-  if (crear) {
-    for (const x of porCrear) {
-      const payload = {
-        unitId: x.uid, level: 'N1', category: 'hvac', type: 'preventivo', priority: 'programado', status: 'pendiente',
-        title: 'Mantenimiento A/C (preventivo)',
-        description: `Creada automáticamente por el agente. Revisar y limpiar los A/C de todos los niveles. Último mantenimiento: ${x.ultimo} (${x.ultimaTarea}).`,
-        assignee: 'Ricardo',
-        dueDate: x.proximo < hoy ? hoy : x.proximo,
-      };
-      try { const t = await api(token, '/tasks', { method:'POST', body: JSON.stringify(payload) }); creadas.push(`${x.unidad} (#${t?.id ?? '?'}, para el ${payload.dueDate})`); }
-      catch (e) { creadas.push(`${x.unidad}: ERROR al crear (${e.message})`); }
+// En vez de crear tareas, deja PROPUESTAS que Claudio o Ricardo aprueban (o posponen) desde la app
+async function proponerPreventivo(lista, hoy) {
+  const porProponer = lista.filter(x => x.estado === 'toca crear');
+  const nuevas = [], esperando = [], pospuestas = [];
+  if (hayKV()) {
+    for (const x of porProponer) {
+      const hasta = await kv('GET', `prev:pospuesto:${x.uid}`).catch(() => null);
+      if (hasta && hasta > hoy) { pospuestas.push(`${x.unidad} (hasta el ${hasta})`); continue; }
+      const id = `ac-${x.uid}`;
+      if (await kv('HEXISTS', 'propuestas', id)) { esperando.push(x.unidad); continue; }
+      await kv('HSET', 'propuestas', id, JSON.stringify({
+        id, tipo: 'preventivo_ac', uid: x.uid, unidad: x.unidad, titulo: 'Mantenimiento A/C (preventivo)',
+        ultimo: x.ultimo, ultimaTarea: x.ultimaTarea, proximo: x.proximo, creada: hoy,
+      }));
+      nuevas.push(x.unidad);
     }
   }
   return {
-    modo: crear ? 'creación activa' : 'MODO PRUEBA (no se creó nada; para activar: variable PREVENTIVO_CREAR=si)',
-    creadas,
-    seCrearian: crear ? [] : porCrear.map(x => `${x.unidad}: último ${x.ultimo}, tocaba el ${x.proximo}`),
+    pendientesAprobacion: [...nuevas, ...esperando].map(u => `${u}: mantenimiento de A/C esperando aprobación en la app`),
+    pospuestas,
     sinRegistro: lista.filter(x => x.estado === 'sin registro' && !x.abierta).map(x => x.unidad),
     proximos30dias: lista.filter(x => x.estado === 'al día' && x.diasParaVencer <= 30).map(x => `${x.unidad}: ${x.proximo}`),
   };
@@ -406,7 +411,7 @@ async function redactarMensual(datos) {
       model: MODEL,
       max_tokens: 4000,
       system: `Eres el agente de mantenimiento de "Porta al Sole" (townhouses de alquiler vacacional en Aruba). Ricardo es el único encargado de mantenimiento; Claudio, el administrador, supervisa.
-Escribe el REPORTE MENSUAL para Claudio, que lo leerá en Telegram. Texto plano (sin markdown ni asteriscos), emojis como viñetas, en español, máximo 1800 caracteres.
+Escribe el REPORTE MENSUAL para Claudio, que lo leerá en la app. Texto plano (sin markdown ni asteriscos), emojis como viñetas, en español, máximo 1800 caracteres.
 Estructura:
 📊 Reporte de <mes>: una línea de balance general.
 🔧 Trabajo de Ricardo: tareas resueltas, tiempo promedio de resolución, cuántas se resolvieron tarde, comparación con el mes anterior (mejoró/empeoró).
@@ -432,7 +437,7 @@ async function redactar(datos) {
       model: MODEL,
       max_tokens: 4000,
       system: `Eres el agente de mantenimiento de "Porta al Sole" (16 townhouses de alquiler vacacional en Aruba, clima salino y caluroso).
-Cada mañana escribes un resumen para Claudio, el administrador, que lo leerá en Telegram desde el celular.
+Cada mañana escribes un resumen para Claudio, el administrador, que lo leerá en la app al abrirla.
 Formato: texto plano (sin markdown, sin asteriscos), con emojis como viñetas. En español. Sé BREVE: máximo 2500 caracteres en total; frases cortas, sin repetir datos.
 Estructura:
 ☀️ Buenos días + una línea con el estado general.
@@ -441,7 +446,7 @@ Estructura:
 ⏳ Estancadas (si hay).
 🏠 Check-ins con pendientes: unidades que reciben huésped hoy/mañana/pasado y tienen tareas abiertas (di qué hay que resolver antes). Incluye huéspedes alojados en unidades con tareas urgentes.
 💧 Consumo anormal: alertas de agua o luz (unidad, consumo, noches ocupadas, motivo) y la causa probable (fuga, inodoro que corre, A/C encendido sin huéspedes). Recomienda que Ricardo lo revise.
-❄️ Preventivo A/C: según "preventivo": si hay tareas creadas, lístalas; si está en MODO PRUEBA, di claramente "Modo prueba" y lista las que se crearían; menciona las casas sin registro (en una línea) y las que tocan en los próximos 30 días (en una línea). Si todo está vacío, omite la sección.
+❄️ Preventivo A/C: según "preventivo": lista las que esperan aprobación (recuerda que se aprueban o posponen desde la ventana de la app), las pospuestas en una línea, las casas sin registro en una línea y las que tocan en los próximos 30 días en una línea. Si todo está vacío, omite la sección.
 📅 Huecos para trabajar: unidades con tareas pendientes y noches libres próximas; sugiere usar ese hueco.
 ✅ Ayer: completadas y creadas (cantidades + lo más relevante).
 🔍 Patrones (máximo 3, los más importantes, 2-3 líneas cada uno): interpreta las fallas repetidas, unidades cargadas y categorías en aumento. Explica la causa probable (salitre, sarro, uso del A/C, equipo viejo...) y recomienda una acción concreta (cambiar equipo, mantenimiento preventivo, revisar instalación). Si no hay patrones, omite la sección.
@@ -463,7 +468,7 @@ async function redactarRicardo(datos) {
   const { fecha, totales, vencidas, vencenHoy, urgentes, estancadas, checkinsConPendientes, alojadosConUrgente,
           huecos, consumoAnormal, preventivo, patrones } = datos;
   const paraEl = { fecha, totales, vencidas, vencenHoy, urgentes, estancadas, checkinsConPendientes, alojadosConUrgente,
-    huecos, consumoAnormal, preventivoAC: { creadas: preventivo?.creadas || [] }, fallasRepetidas: patrones?.fallasRepetidas || [] };
+    huecos, consumoAnormal, preventivoAC: { esperandoAprobacion: preventivo?.pendientesAprobacion || [] }, fallasRepetidas: patrones?.fallasRepetidas || [] };
   const r = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'content-type':'application/json', 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version':'2023-06-01' },
@@ -471,14 +476,14 @@ async function redactarRicardo(datos) {
       model: MODEL,
       max_tokens: 3000,
       system: `Eres el asistente de mantenimiento de "Porta al Sole" (townhouses de alquiler vacacional en Aruba, clima salino).
-Escribe el mensaje de la mañana para Ricardo, el encargado de mantenimiento, que lo leerá en Telegram desde el celular antes de empezar a trabajar.
+Escribe el mensaje de la mañana para Ricardo, el encargado de mantenimiento, que lo leerá en la app al abrirla, antes de empezar a trabajar.
 Tono: directo, práctico y amable, como un compañero de trabajo. Texto plano (sin markdown ni asteriscos), emojis como viñetas, en español. MUY BREVE: máximo 1200 caracteres.
 Estructura (omite las secciones vacías):
 👋 Buenos días Ricardo + una línea con lo principal del día.
 📋 Para hoy: tareas vencidas, que vencen hoy y urgentes, ordenadas por prioridad (formato "PAS 12 · Fuga lavamanos (#45)").
 🏠 Antes del check-in: qué dejar listo en las unidades que reciben huésped hoy/mañana/pasado, y unidades con huésped alojado y tarea urgente (avisar que hay huésped).
 💧 Revisar consumo: unidades con consumo anormal de agua o luz y qué revisar (inodoro que corre, fugas, A/C encendido).
-❄️ Preventivo A/C: tareas de mantenimiento de A/C creadas hoy para él.
+❄️ Preventivo A/C: mantenimientos de A/C esperando aprobación (puede aprobarlos o posponerlos en la ventana de la app).
 📅 Si hay huecos libres en unidades con pendientes, sugiere aprovecharlos.
 💡 Si hay fallas repetidas, un consejo técnico corto (1-2 líneas).
 NUNCA hables de su desempeño, tiempos de resolución, ingresos ni de Claudio. Usa solo los datos dados; no inventes tareas.`,
@@ -498,7 +503,7 @@ export default async function handler(req, res) {
   const q = (req.query && req.query.secret) || '';
   if (!secret || (auth !== `Bearer ${secret}` && q !== secret)) return res.status(401).json({ error: 'No autorizado' });
 
-  const faltan = ['ANTHROPIC_API_KEY','AGENT_USERNAME','AGENT_PASSWORD','TELEGRAM_BOT_TOKEN','TELEGRAM_CHAT_ID'].filter(k => !process.env[k]);
+  const faltan = ['ANTHROPIC_API_KEY','AGENT_USERNAME','AGENT_PASSWORD'].filter(k => !process.env[k]);
   if (faltan.length) return res.status(500).json({ error: `Faltan variables: ${faltan.join(', ')}` });
 
   try {
@@ -512,34 +517,55 @@ export default async function handler(req, res) {
     const hoy = dayStr(new Date());
     const rs = normReservas(resRaw);
     const listaAC = analizarPreventivo(tasks, hoy);
-    const preventivo = await ejecutarPreventivo(token, listaAC, hoy);
+    const preventivo = await proponerPreventivo(listaAC, hoy);
     const datos = { ...analizar(tasks, hoy), ...analizarReservas(tasks, rs, hoy), consumoAnormal: analizarConsumos(medsRaw, rs, hoy), preventivo };
+
+    // Guardar un resumen para que la app lo muestre (se conserva 40 días)
+    const guardar = async (rol, texto, extra = {}) => {
+      if (!hayKV()) return;
+      const valor = JSON.stringify({ fecha: hoy, texto, generado: new Date().toISOString(), ...extra });
+      await kv('SET', `resumen:${hoy}:${rol}`, valor, 'EX', 3456000);
+      await kv('SET', `resumen:ultimo:${rol}`, valor);
+    };
+
+    // Claudio
     const texto = await redactar(datos);
+    await guardar('supervisor', texto);
     await telegram(texto);
 
-    // Mensaje propio para Ricardo (si su chat id está configurado). Si falla, no afecta al de Claudio.
-    let ricardo = 'no configurado';
-    if (process.env.TELEGRAM_CHAT_ID_RICARDO) {
-      try { await telegram(await redactarRicardo(datos), process.env.TELEGRAM_CHAT_ID_RICARDO); ricardo = 'enviado'; }
-      catch (e) { ricardo = `error: ${e.message}`; try { await telegram(`⚠️ No pude enviar el mensaje de Ricardo: ${e.message}`); } catch {} }
-    }
+    // Ricardo (su versión de técnico). Si falla, no afecta al de Claudio.
+    let ricardo = 'ok';
+    try {
+      const tr = await redactarRicardo(datos);
+      await guardar('tecnico', tr);
+      await telegram(tr, process.env.TELEGRAM_CHAT_ID_RICARDO);
+    } catch (e) { ricardo = `error: ${e.message}`; }
 
-    // Novedades de la app pendientes de avisar por Telegram (si falla, no afecta al resumen)
-    let novedades = 'sin base de datos';
-    if (process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL) {
+    // Novedades por Telegram (solo si Telegram está activo; en la app ya salen en su ventana)
+    let novedades = 'en la app';
+    if (telegramActivo() && hayKV()) {
       try { novedades = await enviarNovedadesTelegram(); } catch (e) { novedades = `error: ${e.message}`; }
     }
 
     // Reporte mensual: el día 1 de cada mes (o a mano con &mensual=1)
     let mensual = false;
     if (hoy.endsWith('-01') || (req.query && req.query.mensual)) {
-      await telegram(await redactarMensual(analizarMes(tasks, hoy)));
+      const tm = await redactarMensual(analizarMes(tasks, hoy));
+      if (hayKV()) await kv('SET', 'resumen:mensual:ultimo', JSON.stringify({ fecha: hoy, texto: tm }));
+      await telegram(tm);
       mensual = true;
     }
-    // En la respuesta del navegador se ve qué detectó del A/C por unidad (para verificar)
-    return res.status(200).json({ ok: true, enviado: texto.length, ricardo, novedades, mensual, totales: datos.totales, preventivoAC: listaAC.map(({ uid, ...x }) => x), preventivo });
+    return res.status(200).json({ ok: true, guardado: hayKV(), enviado: texto.length, ricardo, novedades, mensual, totales: datos.totales, preventivoAC: listaAC.map(({ uid, ...x }) => x), preventivo });
   } catch (e) {
     console.error('daily error', e);
+    // Que la app muestre el error en vez del resumen
+    try {
+      if (hayKV()) {
+        const hoy = dayStr(new Date());
+        const valor = JSON.stringify({ fecha: hoy, texto: null, error: e.message, generado: new Date().toISOString() });
+        await kv('SET', 'resumen:ultimo:supervisor', valor);
+      }
+    } catch {}
     try { await telegram(`⚠️ El agente de Porta al Sole no pudo generar el resumen de hoy: ${e.message}`); } catch {}
     return res.status(500).json({ error: e.message });
   }

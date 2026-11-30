@@ -7,6 +7,18 @@
 
 export const NOVEDADES = [
   {
+    id: 6,
+    fecha: '2026-11-30',
+    para: 'todos',
+    titulo: 'Resumen del día y tareas por aprobar',
+    puntos: [
+      'La primera vez que abres la app cada día aparece el ☀️ Resumen del día. Si lo cierras, en Inicio está el botón para volver a verlo.',
+      'El agente ya no crea solo el mantenimiento de A/C: te lo propone en la ventana ❄️ Por aprobar.',
+      'Toca ✅ Aceptar para crear la tarea, o ⏸ Posponer y elige hasta cuándo (1 semana, 1 mes, 3 meses o una fecha).',
+      'Basta con que uno de los dos (Claudio o Ricardo) responda.',
+    ],
+  },
+  {
     id: 5,
     fecha: '2026-11-24',
     para: 'todos',

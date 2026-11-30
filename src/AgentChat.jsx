@@ -1,4 +1,6 @@
-// src/AgentChat.jsx — Chat del Agente IA de Porta al Sole — v2.3
+// src/AgentChat.jsx — Chat del Agente IA de Porta al Sole — v2.4
+// v2.4: ventana ❄️ "Por aprobar" (aceptar o posponer lo que propone el agente) y ☀️ "Resumen del día"
+//       (sale la 1ª vez que se abre la app cada día; en Inicio hay botones para volver a verlos)
 // v2.3: ventana 🎁 Novedades al entrar (si hay algo sin ver) + botón 🎁 en el asistente para verlas de nuevo
 // v2.2: historial de conversaciones 🕘 (cada uno ve lo suyo; el admin ve todo, lee las de Ricardo y puede borrar)
 // v2.1: muestra en verde lo que el servidor confirma que se guardó (✅ Tarea #… creada)
@@ -36,7 +38,7 @@ const fechaCorta = iso => {
   } catch { return ''; }
 };
 
-export default function AgentChat({ token, onChanged }) {
+export default function AgentChat({ token, onChanged, tab }) {
   const [open, setOpen] = useState(false);
   const [msgs, setMsgs] = useState([]);
   const [convId, setConvId] = useState(nuevoId);
@@ -81,6 +83,60 @@ export default function AgentChat({ token, onChanged }) {
     } catch {}
   };
   useEffect(() => { if (token) cargarNovedades(false); }, [token]);
+
+  // ── Propuestas del agente que esperan aprobación ──
+  const [propuestas, setPropuestas] = useState([]);
+  const [propOpen, setPropOpen] = useState(false);
+  const [posponiendo, setPosponiendo] = useState(null);   // id de la propuesta con el selector abierto
+  const [fechaPosp, setFechaPosp] = useState('');
+  const [propMsg, setPropMsg] = useState('');
+  const [propBusy, setPropBusy] = useState(false);
+  const cargarPropuestas = async (abrir) => {
+    try {
+      const r = await fetch('/api/propuestas', { headers: auth });
+      if (!r.ok) return;
+      const d = await r.json();
+      setPropuestas(d.propuestas || []);
+      if (abrir && (d.propuestas || []).length) setPropOpen(true);
+    } catch {}
+  };
+  useEffect(() => { if (token) cargarPropuestas(true); }, [token]);
+  const hoyISO = () => new Date().toLocaleDateString('en-CA');
+  const sumarDias = n => { const d = new Date(); d.setDate(d.getDate() + n); return d.toLocaleDateString('en-CA'); };
+  const responderPropuesta = async (p, accion, hasta) => {
+    setPropBusy(true); setPropMsg('');
+    try {
+      const r = await fetch('/api/propuestas', { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth }, body: JSON.stringify({ id: p.id, accion, hasta }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || `Error ${r.status}`);
+      setPropMsg(d.mensaje || 'Listo');
+      setPosponiendo(null); setFechaPosp('');
+      const resto = propuestas.filter(x => x.id !== p.id);
+      setPropuestas(resto);
+      if (accion === 'aceptar' && onChanged) onChanged();
+      if (!resto.length) setTimeout(() => { setPropOpen(false); setPropMsg(''); }, 1600);
+    } catch (e) { setPropMsg(`⚠️ ${e.message}`); }
+    setPropBusy(false);
+  };
+
+  // ── Resumen del día ──
+  const [resumen, setResumen] = useState(null);   // { fecha, texto, error, mensual, esDeHoy }
+  const [resumenOpen, setResumenOpen] = useState(false);
+  const cargarResumen = async (abrir) => {
+    try {
+      const r = await fetch('/api/resumen', { headers: auth });
+      if (!r.ok) return;
+      const d = await r.json();
+      setResumen(d);
+      if (abrir === 'siempre' || (abrir && d.esDeHoy && !d.visto && (d.texto || d.error))) setResumenOpen(true);
+    } catch {}
+  };
+  useEffect(() => { if (token) cargarResumen(true); }, [token]);
+  const cerrarResumen = async () => {
+    setResumenOpen(false);
+    if (resumen?.esDeHoy) { try { await fetch('/api/resumen', { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth }, body: JSON.stringify({ visto: 1 }) }); } catch {} }
+  };
+  const fechaLargaES = iso => { try { return new Date(`${iso}T12:00:00`).toLocaleDateString('es', { weekday: 'long', day: 'numeric', month: 'long' }); } catch { return iso; } };
   const cerrarNovedades = async () => {
     const n = novedades; setNovedades(null);
     if (n?.soloNuevas) {
@@ -110,6 +166,102 @@ export default function AgentChat({ token, onChanged }) {
           <button onClick={cerrarNovedades} style={{ width: '100%', padding: 12, border: 'none', borderRadius: 10, background: 'var(--gold)', color: '#1a1208', fontWeight: 700, fontSize: 14, cursor: 'pointer', fontFamily: 'var(--sans)' }}>Entendido</button>
         </div>
       </div>
+    </div>
+  );
+
+  const tarjeta = { width: '100%', maxWidth: 420, maxHeight: '86%', display: 'flex', flexDirection: 'column', background: 'var(--surface)', color: 'var(--text)', borderRadius: 16, boxShadow: '0 12px 40px rgba(0,0,0,.4)', overflow: 'hidden' };
+  const fondo = { position: 'absolute', inset: 0, zIndex: 1100, background: 'rgba(0,0,0,.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 };
+  const chip = activo => ({ padding: '6px 10px', borderRadius: 8, fontSize: 12, fontWeight: 700, cursor: 'pointer', fontFamily: 'var(--sans)',
+    border: `1.5px solid ${activo ? 'var(--gold)' : 'var(--border)'}`, background: activo ? 'var(--gold-dim)' : 'transparent', color: 'var(--text)' });
+
+  const ventanaPropuestas = propOpen && (
+    <div style={fondo}>
+      <div style={tarjeta}>
+        <div style={{ padding: '16px 18px 10px', borderBottom: '1px solid var(--border)' }}>
+          <div style={{ fontFamily: 'var(--serif)', fontWeight: 700, fontSize: 19, color: 'var(--gold)' }}>❄️ Por aprobar</div>
+          <div style={{ fontSize: 12, opacity: .65 }}>El agente propone crear estas tareas. Acepta o pospón.</div>
+        </div>
+        <div style={{ overflowY: 'auto', padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {propMsg && <div style={{ fontSize: 13, fontWeight: 600, padding: '8px 10px', borderRadius: 8, background: propMsg.startsWith('⚠️') ? 'rgba(184,50,50,.12)' : 'rgba(45,110,78,.13)', color: propMsg.startsWith('⚠️') ? '#b83232' : 'var(--done, #2d6e4e)' }}>{propMsg}</div>}
+          {!propuestas.length && !propMsg && <div style={{ fontSize: 13, opacity: .6 }}>No hay nada pendiente de aprobar.</div>}
+          {propuestas.map(p => (
+            <div key={p.id} style={{ border: '1px solid var(--border)', borderRadius: 12, padding: 12 }}>
+              <div style={{ fontWeight: 700, fontSize: 14.5 }}>{p.unidad} · {p.titulo}</div>
+              <div style={{ fontSize: 12, opacity: .7, marginTop: 3, lineHeight: 1.45 }}>
+                Último mantenimiento: <b>{p.ultimo || 'sin registro'}</b>{p.ultimaTarea ? ` (${p.ultimaTarea})` : ''}<br/>
+                Tocaba: <b>{p.proximo || '—'}</b>
+              </div>
+              {posponiendo !== p.id ? (
+                <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+                  <button disabled={propBusy} onClick={() => responderPropuesta(p, 'aceptar')}
+                    style={{ flex: 1, padding: 10, border: 'none', borderRadius: 9, background: 'var(--gold)', color: '#1a1208', fontWeight: 800, fontSize: 13, cursor: 'pointer' }}>✅ Aceptar</button>
+                  <button disabled={propBusy} onClick={() => { setPosponiendo(p.id); setFechaPosp(sumarDias(30)); }}
+                    style={{ flex: 1, padding: 10, borderRadius: 9, background: 'transparent', border: '1.5px solid var(--border)', color: 'var(--text)', fontWeight: 700, fontSize: 13, cursor: 'pointer' }}>⏸ Posponer</button>
+                </div>
+              ) : (
+                <div style={{ marginTop: 10 }}>
+                  <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>¿Hasta cuándo?</div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+                    {[['1 semana', 7], ['2 semanas', 14], ['1 mes', 30], ['3 meses', 90], ['4 meses', 120]].map(([t, n]) => (
+                      <button key={n} onClick={() => setFechaPosp(sumarDias(n))} style={chip(fechaPosp === sumarDias(n))}>{t}</button>
+                    ))}
+                  </div>
+                  <input type="date" value={fechaPosp} min={sumarDias(1)} onChange={e => setFechaPosp(e.target.value)}
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1.5px solid var(--border)', background: 'var(--bg)', color: 'var(--text)', fontSize: 14, marginBottom: 8 }} />
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button disabled={propBusy || !fechaPosp || fechaPosp <= hoyISO()} onClick={() => responderPropuesta(p, 'posponer', fechaPosp)}
+                      style={{ flex: 1, padding: 10, border: 'none', borderRadius: 9, background: 'var(--gold)', color: '#1a1208', fontWeight: 800, fontSize: 13, cursor: 'pointer' }}>Posponer hasta {fechaPosp || '…'}</button>
+                    <button onClick={() => setPosponiendo(null)} style={{ padding: '10px 12px', borderRadius: 9, background: 'transparent', border: '1px solid var(--border)', color: 'var(--text)', fontSize: 13, cursor: 'pointer' }}>Volver</button>
+                  </div>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+        <div style={{ padding: 12, borderTop: '1px solid var(--border)' }}>
+          <button onClick={() => { setPropOpen(false); setPropMsg(''); setPosponiendo(null); }}
+            style={{ width: '100%', padding: 10, borderRadius: 10, background: 'transparent', border: '1px solid var(--border)', color: 'var(--text)', fontSize: 13, cursor: 'pointer' }}>
+            {propuestas.length ? 'Más tarde' : 'Cerrar'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  const ventanaResumen = resumenOpen && resumen && (
+    <div style={fondo}>
+      <div style={tarjeta}>
+        <div style={{ padding: '16px 18px 10px', borderBottom: '1px solid var(--border)' }}>
+          <div style={{ fontFamily: 'var(--serif)', fontWeight: 700, fontSize: 19, color: 'var(--gold)' }}>☀️ Resumen del día</div>
+          <div style={{ fontSize: 12, opacity: .65, textTransform: 'capitalize' }}>
+            {resumen.fecha ? fechaLargaES(resumen.fecha) : 'Todavía no hay resumen'}{resumen.fecha && !resumen.esDeHoy ? ' (el de hoy aún no está listo)' : ''}
+          </div>
+        </div>
+        <div style={{ overflowY: 'auto', padding: '14px 18px', fontSize: 14, lineHeight: 1.55, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+          {resumen.error && <div style={{ color: '#b83232', fontWeight: 600, marginBottom: 8 }}>⚠️ El resumen no se pudo generar: {resumen.error}</div>}
+          {resumen.texto || (!resumen.error && 'El agente prepara el resumen cada madrugada. Vuelve a mirar más tarde.')}
+          {resumen.mensual && (
+            <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--border)' }}>{resumen.mensual}</div>
+          )}
+        </div>
+        <div style={{ padding: 12, borderTop: '1px solid var(--border)' }}>
+          <button onClick={cerrarResumen} style={{ width: '100%', padding: 12, border: 'none', borderRadius: 10, background: 'var(--gold)', color: '#1a1208', fontWeight: 700, fontSize: 14, cursor: 'pointer', fontFamily: 'var(--sans)' }}>Entendido</button>
+        </div>
+      </div>
+    </div>
+  );
+
+  // Una ventana a la vez: novedades → por aprobar → resumen
+  const ventanaActiva = ventanaNovedades || ventanaPropuestas || ventanaResumen || null;
+
+  // Botones en Inicio para volver a ver el resumen o lo pendiente de aprobar
+  const pastilla = { padding: '8px 12px', borderRadius: 20, border: '1px solid var(--gold)', background: 'var(--surface)', color: 'var(--text)', fontSize: 12.5, fontWeight: 700, cursor: 'pointer', boxShadow: '0 3px 12px rgba(0,0,0,.18)', fontFamily: 'var(--sans)', whiteSpace: 'nowrap' };
+  const botonesInicio = tab === 'dashboard' && (
+    <div style={{ position: 'absolute', left: 16, bottom: 'calc(var(--nav-h, 64px) + 20px)', zIndex: 890, display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start' }}>
+      {propuestas.length > 0 && (
+        <button onClick={() => { setPropMsg(''); setPropOpen(true); }} style={{ ...pastilla, background: 'var(--gold)', color: '#1a1208' }}>❄️ {propuestas.length} por aprobar</button>
+      )}
+      <button onClick={() => cargarResumen('siempre')} style={pastilla}>☀️ Resumen del día</button>
     </div>
   );
 
@@ -209,7 +361,8 @@ export default function AgentChat({ token, onChanged }) {
   };
 
   if (!open) return (<>
-    {ventanaNovedades}
+    {ventanaActiva}
+    {botonesInicio}
     <button style={fab} onClick={() => setOpen(true)} aria-label="Asistente IA">
       <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
         <path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/>
@@ -350,7 +503,7 @@ export default function AgentChat({ token, onChanged }) {
           </button>
         </div>
       )}
-      {ventanaNovedades}
+      {ventanaActiva}
       <style>{`@keyframes agentPulse{0%,100%{opacity:1}50%{opacity:.55}}`}</style>
     </div>
   );
