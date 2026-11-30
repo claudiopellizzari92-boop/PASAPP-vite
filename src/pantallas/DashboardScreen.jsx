@@ -1,4 +1,6 @@
-// src/pantallas/DashboardScreen.jsx — Porta al Sole (separado de App.jsx el 2026-11-30, sin cambios de funcionamiento)
+// src/pantallas/DashboardScreen.jsx — Porta al Sole
+// 2026-12-01: nuevo encabezado + tarjetas «Resumen del día» y «Por aprobar» dentro del Inicio
+// 2026-11-30: separado de App.jsx
 import React, { useState, useEffect, useCallback, createContext, useContext } from 'react';
 import { D, Ic, SPECIAL, UNIT_IDS, uname, useAuth, vendidaHoy } from '../nucleo.jsx';
 
@@ -27,7 +29,27 @@ const isoWeekOf = (date) => {
 
 /* DASHBOARD SCREEN */
 function DashboardScreen({ onNavigate }) {
-  const { user, tasks:allTasks, measurements, loadDemoData, reservations, authFetch, reloadTasks } = useAuth();
+  const { user, token, tasks:allTasks, measurements, loadDemoData, reservations, authFetch, reloadTasks } = useAuth();
+
+  // ── Resumen del día y propuestas del agente (las ventanas completas las abre el asistente) ──
+  const [resumenHoy, setResumenHoy] = useState(null);
+  const [porAprobar, setPorAprobar] = useState([]);
+  useEffect(() => {
+    if (!token) return;
+    const h = { Authorization: `Bearer ${token}` };
+    const cargarProp = () => fetch('/api/propuestas', { headers: h }).then(r => r.ok ? r.json() : null).then(d => d && setPorAprobar(d.propuestas || [])).catch(() => {});
+    fetch('/api/resumen', { headers: h }).then(r => r.ok ? r.json() : null).then(d => d && setResumenHoy(d)).catch(() => {});
+    cargarProp();
+    window.addEventListener('ps:propuestas-cambio', cargarProp);
+    return () => window.removeEventListener('ps:propuestas-cambio', cargarProp);
+  }, [token]);
+  const abrirResumen = () => window.dispatchEvent(new Event('ps:resumen'));
+  const abrirPropuestas = () => window.dispatchEvent(new Event('ps:propuestas'));
+  // Primeras líneas con contenido del resumen (sin la línea de saludo)
+  const lineasResumen = String(resumenHoy?.texto || '').split('\n').map(l => l.trim())
+    .filter(l => l && !/^☀|^buenos d/i.test(l) && !/:$/.test(l)).slice(0, 3)
+    .map(l => l.replace(/^[•\-\d.)\s]+/, ''));
+  const fechaHoy = (f => f.charAt(0).toUpperCase() + f.slice(1))(new Date().toLocaleDateString('es', { weekday:'long', day:'numeric', month:'long' }));
   const tasks = allTasks || [];
   const now = new Date();
   const [verifBusy, setVerifBusy] = useState('');
@@ -168,25 +190,21 @@ function DashboardScreen({ onNavigate }) {
   return (
     <div className="dash">
       {/* HEADER */}
-      <div className="dash-hd">
-        <div className="dash-greeting">{greeting()}</div>
-        <div className="dash-name">{user?.displayName||user?.username} 👋</div>
-        <div className="dash-kpis">
-          <div className="dash-kpi">
-            <div className="dash-kpi-n" style={{color:'var(--urgent)'}}>{urgentes.length}</div>
-            <div className="dash-kpi-l">Urgente</div>
+      <div className="dash-hd" style={{paddingBottom:16}}>
+        <div className="dash-greeting" style={{textTransform:'none'}}>{fechaHoy}</div>
+        <div className="dash-name" style={{fontSize:28,lineHeight:1.15}}>{greeting()}, {(user?.displayName||user?.username||'').split(' ')[0]}</div>
+        <div className="dash-kpis" style={{gridTemplateColumns:'repeat(3,minmax(0,1fr))'}}>
+          <div className="dash-kpi" onClick={()=>onNavigate('tasks')} style={{cursor:'pointer'}}>
+            <div className="dash-kpi-n" style={{color:'#ff8a7a'}}>{urgentes.length}</div>
+            <div className="dash-kpi-l">Urgentes</div>
           </div>
-          <div className="dash-kpi">
-            <div className="dash-kpi-n" style={{color:'var(--gold)'}}>{pendientes.length}</div>
-            <div className="dash-kpi-l">Pendiente</div>
+          <div className="dash-kpi" onClick={()=>onNavigate('tasks')} style={{cursor:'pointer'}}>
+            <div className="dash-kpi-n" style={{color:'var(--gold2, #e8c46a)'}}>{pendientes.length + enProceso.length}</div>
+            <div className="dash-kpi-l">Abiertas</div>
           </div>
-          <div className="dash-kpi">
-            <div className="dash-kpi-n" style={{color:'#2471a3'}}>{enProceso.length}</div>
-            <div className="dash-kpi-l">Proceso</div>
-          </div>
-          <div className="dash-kpi">
-            <div className="dash-kpi-n" style={{color:'var(--done)'}}>{completadas.length}</div>
-            <div className="dash-kpi-l">Listas</div>
+          <div className="dash-kpi" onClick={()=>onNavigate('reservations')} style={{cursor:'pointer'}}>
+            <div className="dash-kpi-n" style={{color:'#9ed8b4'}}>{occupiedNow.length}<span style={{fontSize:'.6em',opacity:.75}}>/{rentableUnits.length}</span></div>
+            <div className="dash-kpi-l">Ocupadas</div>
           </div>
         </div>
       </div>
@@ -194,6 +212,34 @@ function DashboardScreen({ onNavigate }) {
       <div className="dash-body">
         <div className="dash-cols">
         <div className="dash-col">
+
+        {/* ── RESUMEN DEL DÍA ── */}
+        {resumenHoy?.texto && (
+          <div style={{background:'var(--surface)',border:'1px solid rgba(201,150,58,.35)',borderRadius:16,padding:'13px 15px',marginBottom:12,display:'flex',flexDirection:'column',gap:7}}>
+            <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8}}>
+              <div style={{fontSize:14,fontWeight:700,color:'var(--text)'}}>☀️ Resumen del día{resumenHoy.esDeHoy?'':' (de ayer)'}</div>
+              <button onClick={abrirResumen} style={{background:'none',border:'none',color:'var(--gold)',fontSize:12.5,fontWeight:700,cursor:'pointer',padding:'6px 0',minHeight:32}}>Ver completo</button>
+            </div>
+            {lineasResumen.length>0 && (
+              <ul style={{margin:0,paddingLeft:17,display:'flex',flexDirection:'column',gap:3,fontSize:13,lineHeight:1.45,color:'var(--text)'}}>
+                {lineasResumen.map((l,i)=><li key={i}>{l}</li>)}
+              </ul>
+            )}
+          </div>
+        )}
+
+        {/* ── POR APROBAR (propuestas del agente) ── */}
+        {porAprobar.length>0 && (
+          <div style={{background:'var(--surface)',border:'1.5px solid var(--gold)',borderRadius:16,padding:'12px 15px',marginBottom:12,display:'flex',alignItems:'center',gap:12}}>
+            <div style={{flex:1,minWidth:0}}>
+              <div style={{fontSize:10.5,fontWeight:800,letterSpacing:1,textTransform:'uppercase',color:'var(--gold)'}}>❄️ Por aprobar · {porAprobar.length}</div>
+              <div style={{fontSize:14,fontWeight:700,color:'var(--text)',marginTop:2,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>
+                {porAprobar.map(p=>`${p.unidad} · A/C`).join(', ')}
+              </div>
+            </div>
+            <button onClick={abrirPropuestas} style={{height:42,padding:'0 15px',border:'none',borderRadius:10,background:'var(--gold)',color:'#1a1208',fontWeight:800,fontSize:13,cursor:'pointer',flexShrink:0}}>Revisar</button>
+          </div>
+        )}
 
         {/* ── MEDICIÓN SEMANAL DE AGUA PENDIENTE ── */}
         {aguaPendiente && (

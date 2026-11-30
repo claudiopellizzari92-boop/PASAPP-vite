@@ -7,6 +7,18 @@
 
 export const NOVEDADES = [
   {
+    id: 7,
+    fecha: '2026-12-01',
+    para: 'todos',
+    titulo: 'Menú nuevo y un Inicio renovado',
+    puntos: [
+      'Abajo ahora hay 4 botones: Inicio, Tareas, Unidades y «Más». En «Más» están Registros, Reservas, Facturas, Bocobay, las Novedades, el modo oscuro y cerrar sesión.',
+      'El Inicio muestra arriba el resumen del día y lo que está por aprobar.',
+      'La app abre más rápido: cada sección se carga cuando entras a ella.',
+      'En la computadora, el menú aparece a la izquierda.',
+    ],
+  },
+  {
     id: 6,
     fecha: '2026-11-30',
     para: 'todos',

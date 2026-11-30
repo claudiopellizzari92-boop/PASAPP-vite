@@ -1,4 +1,6 @@
-// src/AgentChat.jsx — Chat del Agente IA de Porta al Sole — v2.4
+// src/AgentChat.jsx — Chat del Agente IA de Porta al Sole — v2.5
+// v2.5: los botones de Resumen / Por aprobar pasan a ser tarjetas del Inicio; estas ventanas se abren por eventos
+//       (ps:resumen, ps:propuestas, ps:novedades) desde el Inicio o el menú
 // v2.4: ventana ❄️ "Por aprobar" (aceptar o posponer lo que propone el agente) y ☀️ "Resumen del día"
 //       (sale la 1ª vez que se abre la app cada día; en Inicio hay botones para volver a verlos)
 // v2.3: ventana 🎁 Novedades al entrar (si hay algo sin ver) + botón 🎁 en el asistente para verlas de nuevo
@@ -114,6 +116,7 @@ export default function AgentChat({ token, onChanged, tab }) {
       const resto = propuestas.filter(x => x.id !== p.id);
       setPropuestas(resto);
       if (accion === 'aceptar' && onChanged) onChanged();
+      window.dispatchEvent(new Event('ps:propuestas-cambio')); // el Inicio actualiza su tarjeta
       if (!resto.length) setTimeout(() => { setPropOpen(false); setPropMsg(''); }, 1600);
     } catch (e) { setPropMsg(`⚠️ ${e.message}`); }
     setPropBusy(false);
@@ -136,6 +139,16 @@ export default function AgentChat({ token, onChanged, tab }) {
     setResumenOpen(false);
     if (resumen?.esDeHoy) { try { await fetch('/api/resumen', { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth }, body: JSON.stringify({ visto: 1 }) }); } catch {} }
   };
+  // El Inicio y el menú abren estas ventanas con eventos
+  useEffect(() => {
+    const abrirRes = () => cargarResumen('siempre');
+    const abrirProp = () => { setPropMsg(''); setPosponiendo(null); cargarPropuestas(false).then(() => setPropOpen(true)); };
+    const abrirNov = () => cargarNovedades(true);
+    window.addEventListener('ps:resumen', abrirRes);
+    window.addEventListener('ps:propuestas', abrirProp);
+    window.addEventListener('ps:novedades', abrirNov);
+    return () => { window.removeEventListener('ps:resumen', abrirRes); window.removeEventListener('ps:propuestas', abrirProp); window.removeEventListener('ps:novedades', abrirNov); };
+  }, [token]);
   const fechaLargaES = iso => { try { return new Date(`${iso}T12:00:00`).toLocaleDateString('es', { weekday: 'long', day: 'numeric', month: 'long' }); } catch { return iso; } };
   const cerrarNovedades = async () => {
     const n = novedades; setNovedades(null);
@@ -254,17 +267,6 @@ export default function AgentChat({ token, onChanged, tab }) {
   // Una ventana a la vez: novedades → por aprobar → resumen
   const ventanaActiva = ventanaNovedades || ventanaPropuestas || ventanaResumen || null;
 
-  // Botones en Inicio para volver a ver el resumen o lo pendiente de aprobar
-  const pastilla = { padding: '8px 12px', borderRadius: 20, border: '1px solid var(--gold)', background: 'var(--surface)', color: 'var(--text)', fontSize: 12.5, fontWeight: 700, cursor: 'pointer', boxShadow: '0 3px 12px rgba(0,0,0,.18)', fontFamily: 'var(--sans)', whiteSpace: 'nowrap' };
-  const botonesInicio = tab === 'dashboard' && (
-    <div style={{ position: 'absolute', left: 16, bottom: 'calc(var(--nav-h, 64px) + 20px)', zIndex: 890, display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start' }}>
-      {propuestas.length > 0 && (
-        <button onClick={() => { setPropMsg(''); setPropOpen(true); }} style={{ ...pastilla, background: 'var(--gold)', color: '#1a1208' }}>❄️ {propuestas.length} por aprobar</button>
-      )}
-      <button onClick={() => cargarResumen('siempre')} style={pastilla}>☀️ Resumen del día</button>
-    </div>
-  );
-
   // Detener el micrófono al cerrar el chat
   useEffect(() => { if (!open) stopMic(); }, [open]);
 
@@ -362,7 +364,6 @@ export default function AgentChat({ token, onChanged, tab }) {
 
   if (!open) return (<>
     {ventanaActiva}
-    {botonesInicio}
     <button style={fab} onClick={() => setOpen(true)} aria-label="Asistente IA">
       <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
         <path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/>
