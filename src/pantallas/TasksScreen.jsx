@@ -1,10 +1,13 @@
-// src/pantallas/TasksScreen.jsx — Porta al Sole (separado de App.jsx el 2026-11-30, sin cambios de funcionamiento)
+// src/pantallas/TasksScreen.jsx — Porta al Sole
+// 2026-12-01: diseño nuevo — buscador en el encabezado, filtros en pastillas, tareas agrupadas (Vencidas / Hoy / Próximos días),
+//             tarjetas con botón ✓ grande; borrar pasa a estar dentro de la tarea
+// 2026-11-30: separado de App.jsx
 import React, { useState, useEffect, useCallback, createContext, useContext } from 'react';
 import { D, Ic, NewTaskModal, PRIOS, STATS, TaskDetailModal, UNIT_IDS, compressImage, pColor, uname, useAuth, vendidaHoy } from '../nucleo.jsx';
 
 /* TASKS SCREEN */
 function TasksScreen({ isDark, onThemeToggle }) {
-  const { user, authFetch, logout, tasks:allTasks, tasksFetching, fetchTasks, reloadTasks, setTasks } = useAuth();
+  const { user, authFetch, logout, tasks:allTasks, tasksFetching, fetchTasks, reloadTasks, setTasks, reservations } = useAuth();
   const tasks = allTasks || [];
   const loading = allTasks === null;
   const now = new Date();
@@ -18,15 +21,27 @@ function TasksScreen({ isDark, onThemeToggle }) {
   const [assigneeF,setAssigneeF]= useState('all');
   const [showStats, setShowStats] = useState(false);
   const [limpBusy, setLimpBusy] = useState('');
+  const [vista, setVista] = useState('abiertas');   // abiertas | urgentes | vencidas | en_proceso | completadas
+  const [unidadF, setUnidadF] = useState('all');
+  const [menuDescarga, setMenuDescarga] = useState(false);
+  const isoLocal = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  const hoyISO = isoLocal(now);
+  const fechaDe = t => String(t.dueDate||'').slice(0,10);
+  const vencida = t => t.status!=='completado' && fechaDe(t) && fechaDe(t) < hoyISO;
+  const llegaHoy = uid => (reservations||[]).some(r => r.unitId===uid && r.checkIn && isoLocal(r.checkIn)===hoyISO);
+  const fechaCorta = iso => { try { return new Date(iso+'T12:00:00').toLocaleDateString('es',{weekday:'short',day:'numeric',month:'short'}); } catch { return iso; } };
 
   useEffect(() => { fetchTasks(); }, []);
 
   const load = useCallback(() => { reloadTasks(); }, [reloadTasks]);
 
   const filtered = tasks.filter(t => {
-    if (t.status === 'completado') return false;
-    if (statusF !== 'all' && t.status !== statusF) return false;
-    if (prioF   !== 'all' && t.priority !== prioF)  return false;
+    if (vista === 'completadas') { if (t.status !== 'completado') return false; }
+    else if (t.status === 'completado') return false;
+    if (vista === 'urgentes' && t.priority !== 'urgente') return false;
+    if (vista === 'vencidas' && !vencida(t)) return false;
+    if (vista === 'en_proceso' && t.status !== 'en_proceso') return false;
+    if (unidadF !== 'all' && t.unitId !== Number(unidadF)) return false;
     if (assigneeF !== 'all' && (t.assignee||'') !== assigneeF) return false;
     if (search.trim()) {
       const q = search.toLowerCase();
@@ -40,6 +55,23 @@ function TasksScreen({ isDark, onThemeToggle }) {
   });
 
   const assignees = tasks.length>0?[...new Set(tasks.filter(t=>t.assignee&&t.status!=='completado').map(t=>t.assignee))].sort():[];
+
+  const abiertasTodas = tasks.filter(t=>t.status!=='completado');
+  const conteo = {
+    abiertas: abiertasTodas.length,
+    urgentes: abiertasTodas.filter(t=>t.priority==='urgente').length,
+    vencidas: abiertasTodas.filter(vencida).length,
+    en_proceso: abiertasTodas.filter(t=>t.status==='en_proceso').length,
+  };
+  const unidadesConTareas = [...new Set(tasks.map(t=>t.unitId))].sort((a,b)=>a-b);
+  // Grupos de la lista
+  const grupos = vista === 'completadas'
+    ? [{ id:'hechas', titulo:'Completadas', items: [...filtered].sort((a,b)=>String(b.dueDate||b.createdAt).localeCompare(String(a.dueDate||a.createdAt))).slice(0,60) }]
+    : [
+        { id:'vencidas', titulo:'Vencidas', items: filtered.filter(vencida) },
+        { id:'hoy', titulo:'Hoy', items: filtered.filter(t=>!vencida(t) && (!fechaDe(t) || fechaDe(t)===hoyISO)) },
+        { id:'prox', titulo:'Próximos días', items: filtered.filter(t=>fechaDe(t) && fechaDe(t) > hoyISO).sort((a,b)=>fechaDe(a).localeCompare(fechaDe(b))) },
+      ].filter(g=>g.items.length);
 
   const counts = {
     urgente:    tasks.filter(t=>t.priority==='urgente'&&t.status!=='completado').length,
@@ -253,66 +285,57 @@ ${taskBlocks||'<p style="color:#8b7355;font-style:italic">No hay tareas registra
 
   return (
     <div style={{display:'flex',flexDirection:'column',height:'100%',overflow:'hidden'}}>
-      <div className="tasks-hd">
-        <div className="tasks-topbar">
-          <div style={{display:'flex',alignItems:'center',gap:8}}>
-            <img src="customcolor_text-logoname_transparent_background.png" alt="Porta Al Sole" className="tasks-logo"
-              onError={e=>{e.target.style.display='none';document.querySelector('.tasks-logo-fb').style.display='block'}}/>
-            <div className="tasks-logo-fb">Porta Al Sole</div>
-          </div>
-          <div className="tasks-user">
-            <span>{user.displayName||user.username}</span>
-            {isAdmin&&<button className="hbtn hbtn-g" onClick={exportCSV}><Ic d={D.dl} sz={14}/></button>}
-            {isAdmin&&<button className="hbtn hbtn-g" title="Archivo mensual con fotos" onClick={()=>setShowArchivePicker(true)} style={{fontSize:13}}>📦</button>}
-            <button className="hbtn hbtn-g" title="Estadísticas de mantenimiento" onClick={()=>setShowStats(true)} style={{fontSize:13}}>📊</button>
-            <button className="hbtn" onClick={onThemeToggle} title="Cambiar tema" style={{fontSize:15}}>{isDark?'☀':'🌙'}</button>
-            <button className="hbtn" onClick={logout}><Ic d={D.logout} sz={14}/></button>
+      {/* ── ENCABEZADO: título, herramientas y buscador ── */}
+      <div style={{background:'#1a1208',padding:'16px 14px 12px',display:'flex',flexDirection:'column',gap:12,flexShrink:0}}>
+        <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8}}>
+          <div style={{fontFamily:'var(--serif)',fontSize:28,fontWeight:700,color:'#f7f2eb'}}>Tareas</div>
+          <div style={{display:'flex',gap:6,position:'relative'}}>
+            <button aria-label="Estadísticas de mantenimiento" title="Estadísticas" onClick={()=>setShowStats(true)}
+              style={{width:40,height:40,borderRadius:10,border:'1px solid #3a2f20',background:'#2d2316',color:'#e8dcc4',display:'flex',alignItems:'center',justifyContent:'center',cursor:'pointer'}}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 20V10M12 20V4M6 20v-6"/></svg>
+            </button>
+            {isAdmin&&(
+              <button aria-label="Exportar y archivo mensual" title="Exportar" onClick={()=>setMenuDescarga(m=>!m)}
+                style={{width:40,height:40,borderRadius:10,border:'1px solid #3a2f20',background:'#2d2316',color:'#e8dcc4',display:'flex',alignItems:'center',justifyContent:'center',cursor:'pointer'}}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+              </button>
+            )}
+            {menuDescarga&&(
+              <div style={{position:'absolute',top:46,right:0,zIndex:30,background:'var(--surface)',border:'1px solid var(--border)',borderRadius:12,boxShadow:'0 8px 24px rgba(0,0,0,.25)',overflow:'hidden',minWidth:210}}>
+                <button onClick={()=>{setMenuDescarga(false);exportCSV();}} style={{display:'block',width:'100%',textAlign:'left',padding:'12px 14px',border:'none',background:'transparent',color:'var(--text)',fontSize:13.5,fontWeight:600,cursor:'pointer',borderBottom:'1px solid var(--border)'}}>Exportar lista (CSV)</button>
+                <button onClick={()=>{setMenuDescarga(false);setShowArchivePicker(true);}} style={{display:'block',width:'100%',textAlign:'left',padding:'12px 14px',border:'none',background:'transparent',color:'var(--text)',fontSize:13.5,fontWeight:600,cursor:'pointer'}}>Archivo mensual con fotos</button>
+              </div>
+            )}
           </div>
         </div>
-        <div className="stats-row">
-          {[
-            {lbl:'Urgente',  val:counts.urgente,    cls:'sc-u'},
-            {lbl:'Pendiente',val:counts.pendiente,  cls:'sc-p'},
-            {lbl:'Proceso',  val:counts.en_proceso, cls:'sc-e'},
-            {lbl:'Listas',   val:counts.completado, cls:'sc-d'},
-          ].map(s=>(
-            <div key={s.lbl} className={`scell ${s.cls}`}>
-              <div className="snum">{s.val}</div>
-              <div className="slbl">{s.lbl}</div>
-            </div>
-          ))}
+        <div style={{display:'flex',alignItems:'center',gap:8,background:'#2d2316',border:'1px solid #3a2f20',borderRadius:12,padding:'0 12px',height:42}}>
+          <Ic d={D.search} sz={16} col="#cdbb9c"/>
+          <input aria-label="Buscar" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar tarea, unidad o persona"
+            style={{flex:1,minWidth:0,border:'none',outline:'none',background:'transparent',color:'#f7f2eb',fontSize:14,fontFamily:'var(--sans)'}}/>
+          {search&&<button aria-label="Borrar búsqueda" onClick={()=>setSearch('')} style={{background:'none',border:'none',color:'#cdbb9c',cursor:'pointer',padding:4,display:'flex'}}><Ic d={D.x} sz={14}/></button>}
         </div>
       </div>
 
       <div className="page">
-        <div className="search-bar">
-          <div className="search-wrap">
-            <Ic d={D.search} sz={15} col="var(--muted)"/>
-            <input className="sinput" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar tareas, unidades, asignados..."/>
-            {search&&<button className="sclear" onClick={()=>setSearch('')}><Ic d={D.x} sz={13}/></button>}
-          </div>
-        </div>
-
-        <div className="filters">
-          <div className="frow">
-            <span className="flbl">Estado</span>
-            {[['all','Todos'],['pendiente','Pend.'],['en_proceso','Proceso']].map(([id,lbl])=>(
-              <button key={id} className={`fchip ${statusF===id?'on':''}`} onClick={()=>setStatusF(id)}>{lbl}</button>
-            ))}
-            <div className="fsep"/>
-            <span className="flbl">Prior.</span>
-            {[['all','·'],['urgente','U'],['normal','N'],['programado','P']].map(([id,lbl])=>(
-              <button key={id} className={`fchip ${prioF===id?(id==='all'?'on':id==='urgente'?'on-u':id==='normal'?'on-n':'on-p'):''}`} onClick={()=>setPrioF(id)}>{lbl}</button>
-            ))}
-          </div>
-          {assignees.length>0&&<div className="frow" style={{marginTop:4}}>
-            <span className="flbl">&#128100;</span>
-            <select value={assigneeF} onChange={e=>setAssigneeF(e.target.value)}
-              style={{background:'var(--surface)',border:'1.5px solid',borderColor:assigneeF!=='all'?'var(--gold)':'var(--border)',borderRadius:8,padding:'4px 10px',fontSize:11,fontWeight:700,color:assigneeF!=='all'?'var(--gold)':'var(--muted)',cursor:'pointer',outline:'none'}}>
-              <option value="all">Todos</option>
+        {/* ── FILTROS EN PASTILLAS ── */}
+        <div className="hide-scroll" style={{display:'flex',gap:8,overflowX:'auto',padding:'12px 2px 8px',margin:'0 -2px'}}>
+          {[['abiertas','Abiertas',conteo.abiertas],['urgentes','Urgentes',conteo.urgentes,'var(--urgent)'],['vencidas','Vencidas',conteo.vencidas],['en_proceso','En proceso',conteo.en_proceso],['completadas','Completadas']].map(([id,lbl,n,c])=>{ const on=vista===id; return (
+            <button key={id} onClick={()=>setVista(id)} aria-pressed={on} style={{height:36,padding:'0 14px',borderRadius:18,whiteSpace:'nowrap',flexShrink:0,cursor:'pointer',fontSize:13,fontWeight:on?700:600,fontFamily:'var(--sans)',border:on?'1.5px solid transparent':'1.5px solid var(--border)',background:on?'var(--dark, #1a1208)':'var(--surface)',color:on?'#f7f2eb':(c||'var(--text)')}}>{lbl}{n!=null?` · ${n}`:''}</button>
+          );})}
+          <select aria-label="Filtrar por unidad" value={unidadF} onChange={e=>setUnidadF(e.target.value)}
+            style={{height:36,padding:'0 10px',borderRadius:18,flexShrink:0,cursor:'pointer',fontSize:13,fontWeight:600,fontFamily:'var(--sans)',outline:'none',
+              border:`1.5px solid ${unidadF!=='all'?'var(--gold)':'var(--border)'}`,background:'var(--surface)',color:unidadF!=='all'?'var(--gold)':'var(--text)'}}>
+            <option value="all">Unidad: todas</option>
+            {unidadesConTareas.map(u=><option key={u} value={u}>{uname(u)}</option>)}
+          </select>
+          {assignees.length>1&&(
+            <select aria-label="Filtrar por persona" value={assigneeF} onChange={e=>setAssigneeF(e.target.value)}
+              style={{height:36,padding:'0 10px',borderRadius:18,flexShrink:0,cursor:'pointer',fontSize:13,fontWeight:600,fontFamily:'var(--sans)',outline:'none',
+                border:`1.5px solid ${assigneeF!=='all'?'var(--gold)':'var(--border)'}`,background:'var(--surface)',color:assigneeF!=='all'?'var(--gold)':'var(--text)'}}>
+              <option value="all">Persona: todas</option>
               {assignees.map(a=><option key={a} value={a}>{a}</option>)}
             </select>
-          </div>}
+          )}
         </div>
 
         {verifSobrantes.length>0&&(
@@ -335,14 +358,12 @@ ${taskBlocks||'<p style="color:#8b7355;font-style:italic">No hay tareas registra
           </div>
         )}
 
-        <div className="rcount">{filtered.length} tarea{filtered.length!==1?'s':''} activa{filtered.length!==1?'s':''}</div>
-
         {loading ? <div className="spinner"/> : filtered.length===0 ? (
-          search ? (
+          (search || vista!=='abiertas' || unidadF!=='all' || assigneeF!=='all') ? (
             <div className="empty">
               <div className="empty-icon"><Ic d={D.check} sz={22} col="var(--done)"/></div>
               <div className="empty-t">Sin resultados</div>
-              <div className="empty-s">{`No hay tareas que coincidan con "${search}"`}</div>
+              <div className="empty-s">{search ? `No hay tareas que coincidan con "${search}"` : 'No hay tareas con estos filtros.'}</div>
             </div>
           ) : (()=>{
             const dayMs = 86400000;
@@ -430,56 +451,65 @@ ${taskBlocks||'<p style="color:#8b7355;font-style:italic">No hay tareas registra
             );
           })()
         ) : (
-          <div className="tlist">
-            {filtered.map(task=>{
-              const pc = pColor(task.priority);
-              const od = task.dueDate&&new Date(task.dueDate)<new Date()&&task.status!=='completado';
-              return (
-                <div key={task.id} className={`tcard ${task.status==='completado'?'tdone':''}`}>
-                  <div className="tbar" style={{background:pc}}/>
-                  <div className="tbody" onClick={()=>setSel(task)}>
-                    <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:4}}>
-                      <div className="tcrumb">
-                        <span className="tcrumb-u" style={{color:pc}}>{uname(task.unitId)}</span>
-                        <span className="tchev">›</span>
-                        <span>{task.level}</span>
-                        {task.category&&<><span className="tchev">›</span><span style={{textTransform:'capitalize'}}>{task.category}</span></>}
-                      </div>
-                      <span className="tprio" style={{color:pc}}>{PRIOS.find(p=>p.id===task.priority)?.label}</span>
-                    </div>
-                    <div className={`ttitle ${task.status==='completado'?'struck':''}`}>{task.title}</div>
-                    {task.description&&<div className="tdesc">{task.description}</div>}
-                    <div className="tmeta">
-                      {task.assignee&&<span className="mchip">👤 {task.assignee}</span>}
-                      {od&&<span className="mchip mchip-od">⚠ Vencida</span>}
-                      {task.dueDate&&!od&&<span className="mchip">📅 {task.dueDate}</span>}
-                      {task.photoStart&&<span className="mchip mchip-ph">📷</span>}
-                      <span style={{flex:1}}/>
-                      <span className={`sbadge sb-${task.status}`}>{STATS.find(s=>s.id===task.status)?.label}</span>
-                    </div>
-                  </div>
-                  <div className="tactions">
-                    <button className="tact" onClick={e=>{e.stopPropagation();toggleDone(task);}}>
-                      {task.status==='completado'
-                        ? <Ic d={D.undo} sz={13} col="var(--done)"/>
-                        : <Ic d={D.check} sz={15} col="var(--done)" sw={2.5}/>}
-                    </button>
-                    <button className="tact" onClick={e=>{e.stopPropagation();delTask(task);}}>
-                      <Ic d={D.trash} sz={13} col="var(--urgent)"/>
-                    </button>
-                  </div>
+          <div style={{display:'flex',flexDirection:'column',gap:10,paddingBottom:96}}>
+            {grupos.map(g=>(
+              <React.Fragment key={g.id}>
+                <div style={{fontSize:11.5,fontWeight:800,letterSpacing:1.2,textTransform:'uppercase',color:g.id==='vencidas'?'var(--urgent)':'var(--muted)',padding:'6px 2px 0'}}>
+                  {g.titulo} <span style={{fontWeight:600,opacity:.7}}>· {g.items.length}</span>
                 </div>
-              );
-            })}
+                {g.items.map(task=>{
+                  const pc = pColor(task.priority);
+                  const od = vencida(task);
+                  const hecha = task.status==='completado';
+                  const huesped = !hecha && llegaHoy(task.unitId);
+                  const fotos = (task.photosStart?.length||0) + (task.photosComplete?.length||0) || ((task.photoStart?1:0)+(task.photoComplete?1:0));
+                  return (
+                    <div key={task.id} className="tcard" style={{display:'flex',gap:12,padding:'12px 12px 12px 0',borderRadius:16,background:'var(--surface)',border:'1px solid var(--border)',alignItems:'stretch',opacity:hecha?.75:1}}>
+                      <span style={{width:5,borderRadius:'0 4px 4px 0',background:pc,flexShrink:0}}/>
+                      <div onClick={()=>setSel(task)} style={{flex:1,minWidth:0,display:'flex',flexDirection:'column',gap:4,cursor:'pointer'}}>
+                        <div style={{display:'flex',alignItems:'center',gap:6,fontSize:12,fontWeight:700,minWidth:0}}>
+                          <span style={{color:pc,flexShrink:0}}>{uname(task.unitId)}</span>
+                          <span style={{color:'var(--muted)',opacity:.6}}>·</span>
+                          <span style={{color:'var(--muted)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',textTransform:'capitalize'}}>{[task.level,task.category].filter(Boolean).join(' · ')}</span>
+                          {task.priority==='urgente'&&!hecha&&<span style={{marginLeft:'auto',flexShrink:0,fontSize:10,letterSpacing:.6,textTransform:'uppercase',color:'#fff',background:'var(--urgent)',borderRadius:6,padding:'2px 7px'}}>Urgente</span>}
+                          {task.status==='en_proceso'&&<span style={{marginLeft:task.priority==='urgente'?0:'auto',flexShrink:0,fontSize:10,fontWeight:700,color:'var(--gold)',background:'var(--gold-dim)',borderRadius:6,padding:'2px 7px'}}>En proceso</span>}
+                        </div>
+                        <div style={{fontSize:15,fontWeight:700,lineHeight:1.3,color:'var(--text)',textDecoration:hecha?'line-through':'none'}}>{task.title}</div>
+                        <div style={{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap',fontSize:12,color:'var(--muted)'}}>
+                          {task.assignee&&<span>{task.assignee}</span>}
+                          {fechaDe(task)&&<><span>·</span><span style={od?{color:'var(--urgent)',fontWeight:700}:{}}>{od?`Venció ${fechaCorta(fechaDe(task))}`:fechaDe(task)===hoyISO?'Vence hoy':fechaCorta(fechaDe(task))}</span></>}
+                          {huesped&&<><span>·</span><span style={{color:'var(--urgent)',fontWeight:700}}>Llega huésped hoy</span></>}
+                          {fotos>0&&<span style={{display:'flex',alignItems:'center',gap:3}}>📷 {fotos}</span>}
+                        </div>
+                      </div>
+                      <button aria-label={hecha?'Volver a abrir':'Marcar como completada'} title={hecha?'Volver a abrir':'Completar'}
+                        onClick={e=>{e.stopPropagation();toggleDone(task);}}
+                        style={{width:46,height:46,alignSelf:'center',borderRadius:13,flexShrink:0,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',
+                          border:'1.5px solid rgba(45,110,78,.3)',background:'rgba(45,110,78,.08)'}}>
+                        {hecha ? <Ic d={D.undo} sz={17} col="var(--done)"/> : <Ic d={D.check} sz={21} col="var(--done)" sw={2.6}/>}
+                      </button>
+                    </div>
+                  );
+                })}
+              </React.Fragment>
+            ))}
           </div>
         )}
       </div>
 
+      <style>{`
+        .fab-foto{right:auto !important;left:max(16px, calc(50% - 215px + 16px))}
+        .con-lateral .fab-foto{left:calc(50% - 284px)}
+        @media (min-width:1400px){ .con-lateral .fab-foto{left:calc(50% - 314px)} }
+        .fab-nueva{right:max(82px, calc(50% - 215px + 82px))}
+        @media (min-width:900px){ .fab-nueva{right:calc(50% - 328px)} .con-lateral .fab-nueva{right:calc(50% - 438px)} }
+        @media (min-width:1400px){ .fab-nueva{right:calc(50% - 358px)} .con-lateral .fab-nueva{right:calc(50% - 468px)} }
+      `}</style>
       {/* Atajo de cámara: abre la cámara y de ahí al formulario con la foto
           ya cargada. Evita que la foto quede ocupando la galería del teléfono. */}
-      <label className="fab" style={{right:'auto',left:16,paddingLeft:14,paddingRight:14,cursor:'pointer'}}
+      <label className="fab fab-foto" style={{paddingLeft:16,paddingRight:18,cursor:'pointer',background:'#1a1208',color:'#f7f2eb',borderRadius:25}}
         title="Foto rápida">
-        <span style={{fontSize:16,lineHeight:1}}>📷</span> Foto
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="2"/><circle cx="12" cy="13" r="3.5"/></svg> Foto
         <input type="file" accept="image/*" capture="environment" style={{display:'none'}}
           onChange={async e=>{
             const file = e.target.files[0]; e.target.value='';
@@ -489,8 +519,8 @@ ${taskBlocks||'<p style="color:#8b7355;font-style:italic">No hay tareas registra
           }}/>
       </label>
 
-      <button className="fab" onClick={()=>{setFotoInicial(null);setShowNew(true);}}>
-        <Ic d={D.plus} sz={16}/> Nueva tarea
+      <button className="fab fab-nueva" onClick={()=>{setFotoInicial(null);setShowNew(true);}} style={{background:'var(--gold)',color:'#1a1208',borderRadius:25}}>
+        <Ic d={D.plus} sz={16} sw={2.5}/> Nueva tarea
       </button>
       {showNew&&<NewTaskModal fotoInicial={fotoInicial} onClose={()=>{setShowNew(false);setFotoInicial(null);}} onSaved={()=>{setShowNew(false);setFotoInicial(null);reloadTasks();}}/>}
       {sel&&<TaskDetailModal task={sel} onClose={()=>setSel(null)} onUpdated={()=>{setSel(null);reloadTasks();}}/>}

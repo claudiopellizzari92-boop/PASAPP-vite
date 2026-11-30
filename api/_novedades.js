@@ -7,6 +7,19 @@
 
 export const NOVEDADES = [
   {
+    id: 8,
+    fecha: '2026-12-01',
+    para: 'todos',
+    titulo: 'Pantalla de Tareas renovada',
+    puntos: [
+      'Las tareas se agrupan en Vencidas, Hoy y Próximos días.',
+      'Arriba hay filtros rápidos: Abiertas, Urgentes, Vencidas, En proceso, Completadas y por unidad.',
+      'Toca el botón ✓ verde de cada tarea para completarla sin abrirla.',
+      'Para borrar una tarea, ábrela: el botón de borrar ahora está adentro (así no se borra por accidente).',
+      'Si una unidad recibe huésped hoy, la tarea lo avisa en rojo.',
+    ],
+  },
+  {
     id: 7,
     fecha: '2026-12-01',
     para: 'todos',
