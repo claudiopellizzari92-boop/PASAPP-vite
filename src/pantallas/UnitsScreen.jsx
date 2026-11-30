@@ -1,4 +1,5 @@
 // src/pantallas/UnitsScreen.jsx — Porta al Sole
+// 2026-12-01: aviso «PIN nuevo del mes» en la ficha de la unidad (cambio mensual del PIN)
 // 2026-12-01: los informes (mantenimiento, ingresos de la unidad y de toda la propiedad) salen como PDF de verdad.
 // 2026-11-30: separado de App.jsx, sin cambios de funcionamiento.
 // 2026-12-01 (etapa 4): diseño nuevo. Al entrar se ven todas las unidades en tarjetas
@@ -11,6 +12,7 @@
 import React, { useState, useEffect, useCallback, createContext, useContext } from 'react';
 import { D, Ic, NO_OPERATIVAS, NewTaskModal, PRIOS, SPECIAL, STATS, TaskDetailModal, UNIDADES_VENDIDAS, UNIT_IDS, esNoOperativa, pColor, parseHostawayCSV, parseHostawayCancellationsCSV, uname, useAuth, vendidaHoy } from '../nucleo.jsx';
 import { htmlAPdf, entregarPdf, bajarHtml, PdfListo } from '../pdfDesdeHtml.jsx';
+import { AvisoPinUnidad } from '../CambioPin.jsx';
 
 const fechaLarga = iso => { const [y,m,d]=String(iso).slice(0,10).split('-').map(Number);
   return `${d} de ${['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'][m-1]} de ${y}`; };
@@ -62,13 +64,16 @@ function UnitsScreen() {
 
   useEffect(()=>{ fetchTasks(); fetchMaintTemplates(); },[]);
 
-  useEffect(()=>{ (async()=>{
+  const cargarAccesos = useCallback(async()=>{
     try {
       const r = await authFetch('/unit-access');
       if (r.status===404 || r.status===403) { setAccesos(false); return; }
       setAccesos(r.ok ? await r.json() : []);
     } catch { setAccesos(false); }
-  })(); },[authFetch]);
+  },[authFetch]);
+  useEffect(()=>{ cargarAccesos(); },[cargarAccesos]);
+  // Cuando Ricardo confirma un PIN nuevo, se recargan los accesos para mostrarlo
+  useEffect(()=>{ window.addEventListener('ps:accesos-cambio',cargarAccesos); return ()=>window.removeEventListener('ps:accesos-cambio',cargarAccesos); },[cargarAccesos]);
 
   const accesoDe = uid => (Array.isArray(accesos)?accesos:[]).find(a=>a.unitId===uid) || null;
 
@@ -1329,6 +1334,9 @@ function UnitsScreen() {
               </div>
             );
           })()}
+
+          {/* PIN nuevo del mes (si falta cambiarlo) */}
+          {!vendidaHoy(selU)&&!SPECIAL[selU]&&<AvisoPinUnidad uid={selU}/>}
 
           {/* Botones de la unidad */}
           {(!vendidaHoy(selU)||isAdmin)&&(

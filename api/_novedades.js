@@ -7,6 +7,18 @@
 
 export const NOVEDADES = [
   {
+    id: 14,
+    fecha: '2026-12-01',
+    para: 'todos',
+    titulo: 'PIN nuevo cada mes en las casas',
+    puntos: [
+      'Cada mes la app genera un PIN nuevo al azar para la puerta de cada casa.',
+      'En el Inicio aparece «PIN del mes»: qué casas cambiar hoy y el PIN nuevo de cada una.',
+      'La app sugiere el día: el primero en que la casa queda libre, para no dejar afuera a ningún huésped.',
+      'Después de ponerlo en la cerradura, toca «Ya lo cambié»: se guarda en la unidad y se envía por correo a Bocobay automáticamente.',
+    ],
+  },
+  {
     id: 13,
     fecha: '2026-12-01',
     para: 'todos',
