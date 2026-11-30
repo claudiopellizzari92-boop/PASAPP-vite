@@ -7,6 +7,19 @@
 
 export const NOVEDADES = [
   {
+    id: 9,
+    fecha: '2026-12-01',
+    para: 'todos',
+    titulo: 'Pantalla de Unidades renovada',
+    puntos: [
+      'Al entrar ves todas las unidades en tarjetas: si está ocupada, quién llega hoy y cuántos pendientes tiene.',
+      'Un punto de color lo resume: rojo = urgente, verde = ocupada, beige = libre.',
+      'Arriba puedes filtrar: Todas, Con pendientes, Libres o ver el Resumen general.',
+      'Toca una unidad para ver su huésped, el PIN y el WiFi, y sus tareas con el botón ✓ para completarlas.',
+      'Para volver a la lista, toca «‹ Unidades» arriba a la izquierda.',
+    ],
+  },
+  {
     id: 8,
     fecha: '2026-12-01',
     para: 'todos',

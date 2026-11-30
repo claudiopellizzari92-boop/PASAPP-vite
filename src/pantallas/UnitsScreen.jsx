@@ -1,4 +1,10 @@
-// src/pantallas/UnitsScreen.jsx — Porta al Sole (separado de App.jsx el 2026-11-30, sin cambios de funcionamiento)
+// src/pantallas/UnitsScreen.jsx — Porta al Sole
+// 2026-11-30: separado de App.jsx, sin cambios de funcionamiento.
+// 2026-12-01 (etapa 4): diseño nuevo. Al entrar se ven todas las unidades en tarjetas
+//   (ocupación, huésped y pendientes de un vistazo). Al tocar una se abre su ficha con
+//   huésped, accesos, pestañas y tareas con el botón ✓. En computadora la lista queda a
+//   la izquierda y la unidad elegida a la derecha. Informes, accesos, plantillas, fotos y
+//   reservas funcionan igual que antes.
 import React, { useState, useEffect, useCallback, createContext, useContext } from 'react';
 import { D, Ic, NO_OPERATIVAS, NewTaskModal, PRIOS, SPECIAL, STATS, TaskDetailModal, UNIDADES_VENDIDAS, UNIT_IDS, esNoOperativa, pColor, parseHostawayCSV, parseHostawayCancellationsCSV, uname, useAuth, vendidaHoy } from '../nucleo.jsx';
 
@@ -17,7 +23,16 @@ function UnitsScreen() {
   const isAdmin = user?.username === 'admin';
   const [tplForm, setTplForm] = useState(null);   // plantilla en edición/creación
   const [tplBusy, setTplBusy] = useState('');
-  const [selU,      setSelU]      = useState(UNIT_IDS[0]);
+  const [selU,      setSelU]      = useState('GRID');   // 'GRID' = todas las tarjetas · 'ALL' = resumen general
+  const [filtroU,   setFiltroU]   = useState('todas');
+  const [ancho,     setAncho]     = useState(()=>typeof window!=='undefined'&&!!window.matchMedia&&window.matchMedia('(min-width: 900px)').matches);
+  useEffect(()=>{
+    if(!window.matchMedia) return;
+    const mq=window.matchMedia('(min-width: 900px)');
+    const fn=e=>setAncho(e.matches);
+    mq.addEventListener?mq.addEventListener('change',fn):mq.addListener(fn);
+    return ()=>{ mq.removeEventListener?mq.removeEventListener('change',fn):mq.removeListener(fn); };
+  },[]);
   const [lvl,       setLvl]       = useState('all');
   const [editT,     setEditT]     = useState(null);
   const [search,    setSearch]    = useState('');
@@ -862,76 +877,137 @@ function UnitsScreen() {
   const alertColor = {urgent:'var(--urgent)',active:'var(--gold)',ok:'var(--done)'};
   const LEVEL_COLORS = {N1:['#2d6e4e','rgba(45,110,78,.14)'],N2:['#2471a3','rgba(36,113,163,.14)'],N3:['#c9963a','rgba(201,150,58,.14)']};
 
-  return (
-    <div style={{display:'flex',flexDirection:'column',height:'100%',overflow:'hidden'}}>
-      <div className="header">
-        <div className="header-title">Unidades</div>
-        <div style={{fontSize:11,color:'rgba(255,255,255,.32)'}}>{UNIT_IDS.filter(id=>!vendidaHoy(id)).length} unidades</div>
-      </div>
-      <div className="ulayout">
+  // ── Diseño nuevo: estado de cada unidad para las tarjetas ──
+  const _hoy = new Date();
+  const hoyISO = `${_hoy.getFullYear()}-${String(_hoy.getMonth()+1).padStart(2,'0')}-${String(_hoy.getDate()).padStart(2,'0')}`;
+  const fCorta = d => { try { return new Date(d).toLocaleDateString('es',{day:'numeric',month:'short'}).replace('.',''); } catch(e){ return ''; } };
+  const fISO = iso => fCorta(new Date(String(iso).slice(0,10)+'T00:00:00'));
+  const mismoDia = (a,b) => a && b && new Date(a).toDateString()===new Date(b).toDateString();
+  const nombreCorto = r => !r ? '' : r.isOwner ? 'Propietario'
+    : String(r.guest||'').trim().split(/\s+/).filter(Boolean).slice(0,2).map((w,i)=>i===0?w:w[0]+'.').join(' ');
+  const infoReserva = uid => {
+    if(vendidaHoy(uid)) return {txt:'Vendida', col:'var(--muted)', estado:'vendida', chip:'Vendida'};
+    if(SPECIAL[uid]) return {txt: uid===100?'Oficina · con A/C':'Zonas comunes · sin A/C', col:'var(--gold)', estado:'especial', chip:''};
+    const now = new Date();
+    const rs = (reservations||[]).filter(r=>r.unitId===uid&&r.checkIn&&r.checkOut).sort((a,b)=>a.checkIn-b.checkIn);
+    const llega  = rs.find(r=>mismoDia(r.checkIn,now));
+    const actual = rs.find(r=>r.checkIn<=now&&r.checkOut>=now);
+    const prox   = rs.find(r=>r.checkIn>now);
+    if(llega)  return {txt:`Llega hoy${nombreCorto(llega)?' · '+nombreCorto(llega):''}`, col:'var(--urgent)', estado:'llega', res:llega, ocupada:true, chip:'Llega hoy'};
+    if(actual) return {txt: mismoDia(actual.checkOut,now)?'Sale hoy':`Ocupada · sale ${fCorta(actual.checkOut)}`, col:'var(--done)', estado:'ocupada', res:actual, prox, ocupada:true, chip: mismoDia(actual.checkOut,now)?'Sale hoy':'Ocupada'};
+    if(prox)   return {txt:`Libre · llega ${fCorta(prox.checkIn)}`, col:'var(--muted)', estado:'libre', prox, chip:'Libre'};
+    return {txt:'Libre', col:'var(--muted)', estado:'libre', chip:'Libre'};
+  };
+  const pendInfo = uid => {
+    const ut  = tasks.filter(t=>t.unitId===uid&&t.status!=='completado');
+    const urg = ut.filter(t=>t.priority==='urgente').length;
+    const ven = ut.filter(t=>t.dueDate&&String(t.dueDate).slice(0,10)<hoyISO).length;
+    if(urg) return {txt:`${urg} urgente${urg>1?'s':''}`, col:'var(--urgent)', fuerte:true, n:ut.length, urg};
+    if(ven) return {txt:`${ven} vencida${ven>1?'s':''}`, col:'var(--urgent)', fuerte:true, n:ut.length};
+    if(ut.length) return {txt:`${ut.length} pendiente${ut.length>1?'s':''}`, col:'var(--muted)', n:ut.length};
+    return {txt:'Al día', col:'var(--muted)', n:0};
+  };
+  const abrirUnidad = uid => { setSelU(uid); setShowDone(false); setUTab('tasks'); setLvl('all');
+    setTimeout(()=>{ const c=document.querySelector('.ucontent'); if(c) c.scrollTop=0; },0); };
 
-        {/* SIDEBAR */}
-        <div className="usidebar" style={{display:'flex',flexDirection:'column'}}>
-          {/* Search */}
-          <div style={{padding:'8px 8px 6px',borderBottom:'1px solid rgba(255,255,255,.07)',flexShrink:0}}>
-            <div style={{display:'flex',alignItems:'center',gap:5,background:'rgba(255,255,255,.05)',borderRadius:7,padding:'5px 8px'}}>
-              <Ic d={D.search} sz={11} col="rgba(255,255,255,.3)"/>
-              <input value={search} onChange={e=>setSearch(e.target.value)}
-                placeholder="Buscar..." style={{flex:1,background:'none',border:'none',fontSize:11,color:'#fff',outline:'none'}}/>
-              {search&&<button onClick={()=>setSearch('')} style={{background:'none',border:'none',color:'rgba(255,255,255,.3)',cursor:'pointer',padding:0,fontSize:12}}>×</button>}
-            </div>
+  const renderGrid = (compacto) => {
+    const operativas = UNIT_IDS.filter(u=>!vendidaHoy(u)&&!SPECIAL[u]);
+    const infos = Object.fromEntries(UNIT_IDS.map(u=>[u,{r:infoReserva(u),p:pendInfo(u)}]));
+    const ocupadas  = operativas.filter(u=>infos[u].r.ocupada).length;
+    const lleganHoy = operativas.filter(u=>infos[u].r.estado==='llega').length;
+    const conPend   = UNIT_IDS.filter(u=>!vendidaHoy(u)&&infos[u].p.n>0).length;
+    const lista = filteredUnits.filter(u=>
+      filtroU==='pendientes' ? infos[u].p.n>0 :
+      filtroU==='libres'     ? infos[u].r.estado==='libre' : true);
+    const kpi = (n,lbl,col) => (
+      <div style={{background:'#2d2316',borderRadius:12,padding:compacto?'7px 9px':'8px 10px',display:'flex',flexDirection:'column',minWidth:0}}>
+        <span style={{fontSize:compacto?17:19,fontWeight:700,color:col,lineHeight:1.2}}>{n}</span>
+        <span style={{fontSize:11,color:'#cdbb9c',whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{lbl}</span>
+      </div>);
+    const pill = (id,lbl,activa,onClick) => (
+      <button key={id} onClick={onClick} aria-pressed={activa}
+        style={{height:compacto?32:36,padding:compacto?'0 11px':'0 14px',borderRadius:18,whiteSpace:'nowrap',flexShrink:0,cursor:'pointer',
+          fontSize:compacto?12:13,fontWeight:activa?700:600,fontFamily:'var(--sans)',
+          border:activa?'1.5px solid transparent':'1.5px solid var(--border)',
+          background:activa?'#1f170c':'var(--surface)',color:activa?'#f6f1e9':'var(--text)'}}>{lbl}</button>);
+    return (
+      <div style={{display:'flex',flexDirection:'column',minHeight:compacto?'auto':0,height:compacto?'auto':'100%',overflow:compacto?'visible':'hidden'}}>
+        {/* Encabezado oscuro con cifras del día */}
+        <div style={{background:'#1a1208',padding:compacto?'14px 12px 12px':'18px 14px 14px',display:'flex',flexDirection:'column',gap:12,flexShrink:0}}>
+          <div style={{display:'flex',alignItems:'flex-end',justifyContent:'space-between',gap:8}}>
+            <div style={{fontFamily:'var(--serif)',fontSize:compacto?24:30,fontWeight:700,color:'#f7f2eb',lineHeight:1}}>Unidades</div>
+            {(reservations||[]).length>0&&<span style={{fontSize:12.5,color:'#cdbb9c'}}>{ocupadas} de {operativas.length} ocupadas</span>}
           </div>
-          {/* Unit list - vertical scroll */}
-          <div style={{overflowY:'auto',flex:1,scrollbarWidth:'none',msOverflowStyle:'none'}} className="hide-scroll">
-            {/* Vista general: resumen de todas las unidades a la vez */}
-            <div onClick={()=>{setSelU('ALL');setShowDone(false);}}
-              className={`utile ${selU==='ALL'?'usel':''}`}
-              style={{position:'relative',borderLeft:`2.5px solid ${selU==='ALL'?'var(--gold)':'transparent'}`,
-                borderBottom:'1px solid rgba(255,255,255,.1)'}}>
-              <div className="utile-n" style={{fontSize:15,paddingTop:3}}>▦</div>
-              <div className="utile-l">General</div>
-            </div>
-
-            {filteredUnits.map(uid=>{
-              const alert=getAlert(uid);
-              const pend=tasks.filter(t=>t.unitId===uid&&t.status!=='completado');
-              const done=tasks.filter(t=>t.unitId===uid&&t.status==='completado');
-              const total=pend.length+done.length;
-              return (
-                <div key={uid} onClick={()=>{setSelU(uid);setShowDone(false);setUTab('tasks');}}
-                  className={`utile ${selU===uid?'usel':''}`}
-                  style={{position:'relative',opacity:vendidaHoy(uid)?.5:1,borderLeft:`2.5px solid ${selU===uid?'var(--gold)':'transparent'}`}}>
-                  {/* Alert dot */}
-                  <div style={{position:'absolute',top:8,right:8,width:7,height:7,borderRadius:'50%',background:alertColor[alert]}}/>
-                  {SPECIAL[uid]
-                    ? <div className="utile-n" style={{fontSize:10,paddingTop:2}}>{SPECIAL[uid].split(' ')[0]}</div>
-                    : <div className="utile-n">{uid}</div>}
-                  <div className="utile-l">{SPECIAL[uid]?'Esp.':'PAS'}</div>
-                  {/* Progress bar */}
-                  {total>0&&(
-                    <div style={{height:2,borderRadius:1,background:'rgba(255,255,255,.08)',overflow:'hidden',marginTop:4}}>
-                      <div style={{height:'100%',borderRadius:1,background:alertColor[alert],width:`${Math.round(done.length/total*100)}%`}}/>
-                    </div>
-                  )}
-                  {pend.length>0&&<div style={{fontSize:8,color:'var(--muted)',marginTop:2}}>{pend.length} tarea{pend.length!==1?'s':''}</div>}
-                  {(()=>{
-                    if(vendidaHoy(uid)) return <div style={{fontSize:7,color:'var(--muted)',fontWeight:800,marginTop:1}}>VENDIDA</div>;
-                    const now=new Date();
-                    const occ=reservations.some(r=>r.unitId===uid&&r.checkIn<=now&&r.checkOut>=now);
-                    const soon=!occ&&reservations.some(r=>r.unitId===uid&&r.checkIn>now&&Math.ceil((r.checkIn-now)/(1000*60*60*24))<=3);
-                    if(occ) return <div style={{fontSize:7,color:'var(--urgent)',fontWeight:800,marginTop:1}}>OCUP.</div>;
-                    if(soon) return <div style={{fontSize:7,color:'var(--gold)',fontWeight:800,marginTop:1}}>PROX.</div>;
-                    return null;
-                  })()}
-                </div>
-              );
-            })}
-            {filteredUnits.length===0&&<div style={{textAlign:'center',padding:'20px 8px',fontSize:11,color:'var(--muted)'}}>Sin resultados</div>}
+          <div style={{display:'grid',gridTemplateColumns:'repeat(3,minmax(0,1fr))',gap:8}}>
+            {kpi(ocupadas,'Ocupadas','#9ed8b4')}
+            {kpi(lleganHoy,'Llegan hoy','#f0c56b')}
+            {kpi(conPend,'Con pendientes','#ff8a7a')}
+          </div>
+          <div style={{display:'flex',alignItems:'center',gap:8,background:'#2d2316',border:'1px solid #3a2f20',borderRadius:12,padding:'0 12px',height:compacto?38:42}}>
+            <Ic d={D.search} sz={15} col="#cdbb9c"/>
+            <input aria-label="Buscar unidad" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar unidad o tarea"
+              style={{flex:1,minWidth:0,border:'none',outline:'none',background:'transparent',color:'#f7f2eb',fontSize:14,fontFamily:'var(--sans)'}}/>
+            {search&&<button aria-label="Borrar búsqueda" onClick={()=>setSearch('')} style={{background:'none',border:'none',color:'#cdbb9c',cursor:'pointer',padding:4,display:'flex'}}><Ic d={D.x} sz={14}/></button>}
           </div>
         </div>
 
+        {/* Filtros */}
+        <div className="hide-scroll" style={{display:'flex',gap:8,overflowX:'auto',padding:compacto?'10px 12px 6px':'12px 14px 6px',flexShrink:0,flexWrap:compacto?'wrap':'nowrap'}}>
+          {pill('todas','Todas',filtroU==='todas'&&selU!=='ALL',()=>{setFiltroU('todas'); if(selU==='ALL') setSelU('GRID');})}
+          {pill('pendientes','Con pendientes',filtroU==='pendientes'&&selU!=='ALL',()=>{setFiltroU('pendientes'); if(selU==='ALL') setSelU('GRID');})}
+          {pill('libres','Libres',filtroU==='libres'&&selU!=='ALL',()=>{setFiltroU('libres'); if(selU==='ALL') setSelU('GRID');})}
+          {pill('general','Resumen general',selU==='ALL',()=>{setSelU('ALL');setShowDone(false);})}
+        </div>
+
+        {/* Tarjetas */}
+        <div className={compacto?'':'hide-scroll'} style={{flex:compacto?'none':1,overflowY:compacto?'visible':'auto',
+          padding:compacto?'6px 12px 90px':'6px 14px 96px',display:'grid',
+          gridTemplateColumns:compacto?'repeat(2,minmax(0,1fr))':'repeat(auto-fill,minmax(158px,1fr))',gap:10,alignContent:'start'}}>
+          {lista.map(uid=>{
+            const {r,p} = infos[uid];
+            const sel = selU===uid;
+            const punto = p.urg ? 'var(--urgent)' : r.ocupada ? 'var(--done)' : r.estado==='especial' ? 'var(--gold)' : '#c9b896';
+            return (
+              <button key={uid} onClick={()=>abrirUnidad(uid)} aria-label={`${uname(uid)}: ${r.txt}, ${p.txt}`}
+                style={{textAlign:'left',fontFamily:'var(--sans)',cursor:'pointer',background:'var(--surface)',borderRadius:16,padding:12,
+                  display:'flex',flexDirection:'column',gap:6,minWidth:0,opacity:vendidaHoy(uid)?.55:1,
+                  border:`1.5px solid ${sel?'var(--gold)':p.urg?'rgba(184,50,50,.35)':'var(--border)'}`,
+                  boxShadow:sel?'0 0 0 2px rgba(217,164,65,.25)':'none'}}>
+                <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:6,width:'100%'}}>
+                  <span style={{fontFamily:'var(--serif)',fontSize:SPECIAL[uid]?19:22,fontWeight:700,color:'var(--text)',lineHeight:1.1,
+                    overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{uname(uid)}</span>
+                  <span style={{width:10,height:10,borderRadius:'50%',background:punto,flexShrink:0}}/>
+                </div>
+                <span style={{fontSize:12,fontWeight:r.estado==='libre'?600:700,color:r.col,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{r.txt}</span>
+                <span style={{fontSize:12,fontWeight:p.fuerte?700:500,color:p.col}}>{p.txt}</span>
+              </button>
+            );
+          })}
+          {lista.length===0&&(
+            <div style={{gridColumn:'1 / -1',textAlign:'center',padding:'28px 8px',fontSize:13,color:'var(--muted)'}}>
+              {search?'Sin resultados para esa búsqueda.':filtroU==='pendientes'?'Ninguna unidad tiene pendientes. 🎉':'No hay unidades libres ahora.'}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div style={{display:'flex',flexDirection:'column',height:'100%',overflow:'hidden'}}>
+      {selU==='GRID' ? renderGrid(false) : (
+      <div className="ulayout">
+        {ancho&&<div className="ugrid-lado hide-scroll">{renderGrid(true)}</div>}
+
         {/* CONTENT */}
         <div className="ucontent">
+          {selU==='ALL'&&!ancho&&(
+            <div style={{background:'#1a1208',margin:'-13px -11px 12px',padding:'12px 14px 10px'}}>
+              <button onClick={()=>setSelU('GRID')} style={{background:'none',border:'none',color:'#e0b45e',fontSize:13.5,fontWeight:600,display:'flex',alignItems:'center',gap:4,minHeight:32,cursor:'pointer',padding:0,fontFamily:'var(--sans)'}}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>Unidades
+              </button>
+            </div>
+          )}
           {selU==='ALL'?(()=>{
             const dayMs = 86400000;
             const ms = d => { const x=new Date(d).getTime(); return isFinite(x)?x:null; };
@@ -1154,128 +1230,111 @@ function UnitsScreen() {
               </div>
             );
           })():<>
-          {/* Unit header */}
-          <div style={{background:'var(--dark2)',margin:'-0px',padding:'14px 16px 12px',borderBottom:'1px solid var(--border)',marginBottom:12}}>
-            <div style={{display:'flex',alignItems:'flex-start',justifyContent:'space-between',marginBottom:6}}>
-              <div style={{flex:1}}>
-                <div style={{fontFamily:'var(--serif)',fontSize:20,fontWeight:700,color:'#fff',lineHeight:1.1}}>{uname(selU)}</div>
-                <div style={{fontSize:11,color:'rgba(255,255,255,.4)',marginTop:2}}>
-                  {unitActive.length>0?`${unitActive.length} tarea${unitActive.length!==1?'s':''} activa${unitActive.length!==1?'s':''}`:'Sin tareas activas'}
-                  {unitDone.length>0&&` · ${unitDone.length} completada${unitDone.length!==1?'s':''}`}
+          {/* Encabezado de la unidad (diseño nuevo) */}
+          {(()=>{
+            const info = infoReserva(selU);
+            const rv = info.res || info.prox;
+            const chipCol = info.estado==='llega'?['#f0c56b','#1f170c']:info.ocupada?['#9ed8b4','#123522']:['#3a2f20','#e8dcc4'];
+            let pctMes = null;
+            if((reservations||[]).length>0&&!vendidaHoy(selU)&&!SPECIAL[selU]){
+              const now=new Date(); const mStart=new Date(now.getFullYear(),now.getMonth(),1); const mEnd=new Date(now.getFullYear(),now.getMonth()+1,0);
+              let occ=0;
+              reservations.filter(r=>r.unitId===selU).forEach(r=>{ const a=r.checkIn<mStart?mStart:r.checkIn; const b=r.checkOut>mEnd?mEnd:r.checkOut; if(a<b) occ+=(b-a)/86400000; });
+              pctMes=Math.round(occ/mEnd.getDate()*100);
+            }
+            const a = accesos!==false ? accesoDe(selU) : null;
+            const verAcceso = accesos!==false&&!vendidaHoy(selU);
+            const copiar = txt => { if(!txt) return; try { navigator.clipboard.writeText(txt); } catch(e) {} };
+            const caja = {background:'#2d2316',borderRadius:12,padding:'10px 12px',display:'flex',flexDirection:'column',gap:2,minWidth:0};
+            const mini = {background:'rgba(255,255,255,.06)',border:'1px solid rgba(255,255,255,.12)',borderRadius:8,color:'#e8dcc4',width:30,height:28,fontSize:12,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',padding:0};
+            return (
+              <div style={{background:'#1a1208',margin:'-13px -11px 0',padding:'12px 16px 16px',display:'flex',flexDirection:'column',gap:10}}>
+                {!ancho&&(
+                  <button onClick={()=>setSelU('GRID')} style={{alignSelf:'flex-start',background:'none',border:'none',color:'#e0b45e',fontSize:13.5,fontWeight:600,display:'flex',alignItems:'center',gap:4,minHeight:32,cursor:'pointer',padding:0,fontFamily:'var(--sans)'}}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>Unidades
+                  </button>
+                )}
+                <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8}}>
+                  <div style={{fontFamily:'var(--serif)',fontSize:32,fontWeight:700,color:'#f7f2eb',lineHeight:1.05}}>{uname(selU)}</div>
+                  {info.chip&&<span style={{fontSize:12,fontWeight:700,color:chipCol[1],background:chipCol[0],borderRadius:8,padding:'4px 10px',whiteSpace:'nowrap'}}>{info.chip}</span>}
                 </div>
-                {vendidaHoy(selU)&&(
-                  <div style={{marginTop:6,fontSize:11,fontWeight:700,color:'var(--gold)',background:'rgba(201,150,58,.12)',border:'1px solid rgba(201,150,58,.3)',borderRadius:8,padding:'6px 10px',lineHeight:1.4}}>
-                    🏷️ Vendida el {fechaLarga(UNIDADES_VENDIDAS[selU])}. Desde esa fecha es del nuevo propietario; se conserva el historial hasta entonces.
+                {(pctMes!==null||unitActive.length>0||unitDone.length>0)&&(
+                  <div style={{fontSize:12,color:'#cdbb9c',display:'flex',gap:10,flexWrap:'wrap'}}>
+                    <span>{unitActive.length>0?`${unitActive.length} tarea${unitActive.length!==1?'s':''} abierta${unitActive.length!==1?'s':''}`:'Sin tareas abiertas'}</span>
+                    {pctMes!==null&&<span>· {pctMes}% ocupada este mes</span>}
                   </div>
                 )}
-                {reservations.length>0&&!vendidaHoy(selU)&&(()=>{
-                  const now=new Date();
-                  const mStart=new Date(now.getFullYear(),now.getMonth(),1);
-                  const mEnd=new Date(now.getFullYear(),now.getMonth()+1,0);
-                  const daysInMonth=mEnd.getDate();
-                  let occ=0;
-                  reservations.filter(r=>r.unitId===selU).forEach(r=>{
-                    const s=r.checkIn<mStart?mStart:r.checkIn;
-                    const e=r.checkOut>mEnd?mEnd:r.checkOut;
-                    if(s<e) occ+=(e-s)/(1000*60*60*24);
-                  });
-                  const pct=Math.round(occ/daysInMonth*100);
-                  const isOccNow=reservations.some(r=>r.unitId===selU&&r.checkIn<=now&&r.checkOut>=now);
-                  return (
-                    <div style={{marginTop:6,display:'flex',alignItems:'center',gap:8}}>
-                      <div style={{flex:1,height:3,borderRadius:2,background:'rgba(255,255,255,.1)',overflow:'hidden'}}>
-                        <div style={{height:'100%',borderRadius:2,background:pct>70?'var(--done)':pct>40?'var(--gold)':'var(--urgent)',width:pct+'%'}}/>
+                {vendidaHoy(selU)&&(
+                  <div style={{fontSize:12,fontWeight:600,color:'#f0c56b',background:'rgba(240,197,107,.1)',border:'1px solid rgba(240,197,107,.3)',borderRadius:10,padding:'8px 11px',lineHeight:1.45}}>
+                    Vendida el {fechaLarga(UNIDADES_VENDIDAS[selU])}. Desde esa fecha es del nuevo propietario; se conserva el historial hasta entonces.
+                  </div>
+                )}
+                {(!SPECIAL[selU]&&!vendidaHoy(selU) || verAcceso)&&(
+                  <div style={{display:'grid',gridTemplateColumns:(!SPECIAL[selU]&&!vendidaHoy(selU)&&verAcceso)?'repeat(2,minmax(0,1fr))':'1fr',gap:8}}>
+                    {!SPECIAL[selU]&&!vendidaHoy(selU)&&(
+                      <div style={caja}>
+                        <span style={{fontSize:11,color:'#cdbb9c'}}>{info.res?'Huésped':'Próximo huésped'}</span>
+                        {rv ? <>
+                          <span style={{fontSize:14,fontWeight:700,color:'#f7f2eb',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{rv.isOwner?'Propietario':(rv.guest||'Sin nombre')}</span>
+                          <span style={{fontSize:11.5,color:'#cdbb9c'}}>{fCorta(rv.checkIn)} → {fCorta(rv.checkOut)}</span>
+                        </> : <span style={{fontSize:13,color:'#cdbb9c'}}>{(reservations||[]).length?'Sin reservas próximas':'Carga las reservas para verlo'}</span>}
                       </div>
-                      <div style={{fontSize:10,fontWeight:800,color:'rgba(255,255,255,.5)',whiteSpace:'nowrap'}}>{pct}% mes</div>
-                      {isOccNow&&<div style={{fontSize:9,fontWeight:800,color:'var(--urgent)',background:'rgba(184,50,50,.2)',padding:'1px 6px',borderRadius:6}}>OCUPADA</div>}
-                    </div>
-                  );
-                })()}
+                    )}
+                    {verAcceso&&(
+                      <div style={caja}>
+                        <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:6}}>
+                          <span style={{fontSize:11,color:'#cdbb9c'}}>Acceso</span>
+                          <div style={{display:'flex',gap:4}}>
+                            <button aria-label={verClaves?'Ocultar claves':'Ver claves'} title={verClaves?'Ocultar':'Mostrar'} onClick={()=>setVerClaves(v=>!v)} style={mini}>{verClaves?'🙈':'👁'}</button>
+                            <button aria-label="Editar accesos" title="Editar accesos" onClick={()=>setAccForm({unitId:selU, doorPin:a?.doorPin||'', wifiName:a?.wifiName||'', wifiPass:a?.wifiPass||'', notes:a?.notes||''})} style={{...mini,color:'#e0b45e'}}>✎</button>
+                          </div>
+                        </div>
+                        <span onClick={()=>copiar(a?.doorPin)} title={a?.doorPin?'Tocar para copiar':''} style={{fontSize:14,fontWeight:700,color:'#f7f2eb',letterSpacing:1.5,fontFamily:'monospace',cursor:a?.doorPin?'pointer':'default'}}>
+                          PIN {a?.doorPin ? (verClaves?a.doorPin:'••••') : '—'}
+                        </span>
+                        <span onClick={()=>copiar(a?.wifiName)} style={{fontSize:11.5,color:'#cdbb9c',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',cursor:a?.wifiName?'pointer':'default'}}>WiFi: {a?.wifiName||'—'}</span>
+                        <span onClick={()=>copiar(a?.wifiPass)} style={{fontSize:11.5,color:'#cdbb9c',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',cursor:a?.wifiPass?'pointer':'default'}}>Clave: {a?.wifiPass?(verClaves?a.wifiPass:'••••••'):'—'}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+                {a?.notes&&verAcceso&&<div style={{fontSize:11.5,color:'#cdbb9c',lineHeight:1.4}}>{a.notes}</div>}
               </div>
-              <div style={{display:'flex',gap:6}}>
-                {isAdmin&&<button onClick={exportUnitIncomePDF} title="Informe de ingresos para venta/inversores" style={{background:'rgba(45,110,78,.12)',color:'var(--done)',border:'1px solid rgba(45,110,78,.3)',borderRadius:8,padding:'7px 10px',fontSize:10,fontWeight:800,cursor:'pointer',flexShrink:0}}>💰 PDF</button>}
-                {isAdmin&&<button onClick={exportUnitPDF} style={{background:'rgba(201,150,58,.15)',color:'var(--gold)',border:'1px solid rgba(201,150,58,.3)',borderRadius:8,padding:'7px 10px',fontSize:10,fontWeight:800,cursor:'pointer',flexShrink:0}}>PDF</button>}
-                {!vendidaHoy(selU)&&<button onClick={()=>setShowNew(true)} style={{background:'var(--gold)',color:'#1a1208',border:'none',borderRadius:8,padding:'7px 11px',fontSize:11,fontWeight:800,cursor:'pointer',display:'flex',alignItems:'center',gap:4,flexShrink:0}}>
-                  <span style={{fontSize:14,lineHeight:1}}>+</span> Tarea
-                </button>}
-              </div>
+            );
+          })()}
+
+          {/* Botones de la unidad */}
+          {(!vendidaHoy(selU)||isAdmin)&&(
+            <div style={{display:'flex',gap:8,padding:'12px 0 4px',flexWrap:'wrap'}}>
+              {!vendidaHoy(selU)&&(
+                <button onClick={()=>setShowNew(true)} style={{flex:'1 1 140px',height:44,border:'none',borderRadius:12,background:'var(--gold)',color:'#1f170c',fontFamily:'var(--sans)',fontSize:14,fontWeight:700,display:'flex',alignItems:'center',justifyContent:'center',gap:6,cursor:'pointer'}}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Nueva tarea
+                </button>
+              )}
+              {isAdmin&&<button onClick={exportUnitPDF} title="Informe de mantenimiento de la unidad" style={{height:44,padding:'0 14px',border:'1.5px solid var(--border)',borderRadius:12,background:'var(--surface)',color:'var(--text)',fontFamily:'var(--sans)',fontSize:13,fontWeight:600,cursor:'pointer'}}>Informe PDF</button>}
+              {isAdmin&&<button onClick={exportUnitIncomePDF} title="Informe de ingresos para venta/inversores" style={{height:44,padding:'0 14px',border:'1.5px solid var(--border)',borderRadius:12,background:'var(--surface)',color:'var(--text)',fontFamily:'var(--sans)',fontSize:13,fontWeight:600,cursor:'pointer'}}>Ingresos</button>}
             </div>
-            {/* Accesos: siempre a la vista, es el dato que se busca en el momento */}
-            {accesos!==false&&!vendidaHoy(selU)&&(()=>{
-              const a = accesoDe(selU);
-              const copiar = (txt,lbl) => {
-                if (!txt) return;
-                try { navigator.clipboard.writeText(txt); } catch(e) {}
-              };
-              const campo = (lbl, val, secreto) => (
-                <div onClick={()=>copiar(val)} title={val?'Tocar para copiar':''}
-                  style={{flex:1,minWidth:96,background:'rgba(255,255,255,.06)',border:'1px solid rgba(255,255,255,.1)',
-                    borderRadius:9,padding:'6px 10px',cursor:val?'pointer':'default'}}>
-                  <div style={{fontSize:8,color:'rgba(255,255,255,.4)',textTransform:'uppercase',letterSpacing:.6,fontWeight:700}}>{lbl}</div>
-                  <div style={{fontSize:13,fontWeight:700,color:val?'var(--gold2)':'rgba(255,255,255,.25)',
-                    fontFamily:'monospace',letterSpacing:.5,marginTop:1,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>
-                    {!val ? '—' : (secreto && !verClaves) ? '••••••' : val}
-                  </div>
-                </div>
-              );
+          )}
+
+          {/* Pestañas (control segmentado) */}
+          <div role="tablist" aria-label="Secciones de la unidad" className="hide-scroll" style={{margin:'8px 0 12px',background:'rgba(139,115,85,.16)',borderRadius:12,padding:4,display:'grid',gridTemplateColumns:'repeat(5,minmax(0,1fr))',gap:2}}>
+            {[['tasks','Tareas'],['historial','Historial'],['photos','Fotos'],['availability','Reservas'],['preventivo','Preventivo']].map(([id,lbl])=>{
+              const on=uTab===id;
               return (
-                <div style={{display:'flex',gap:6,alignItems:'stretch',marginBottom:8,flexWrap:'wrap'}}>
-                  {campo('PIN puerta', a?.doorPin, true)}
-                  {campo('Red wifi', a?.wifiName, false)}
-                  {campo('Clave wifi', a?.wifiPass, true)}
-                  <div style={{display:'flex',gap:5,alignItems:'center'}}>
-                    <button onClick={()=>setVerClaves(v=>!v)} title={verClaves?'Ocultar':'Mostrar'}
-                      style={{background:'rgba(255,255,255,.06)',border:'1px solid rgba(255,255,255,.1)',
-                        borderRadius:9,color:'rgba(255,255,255,.6)',padding:'7px 10px',fontSize:14,cursor:'pointer'}}>
-                      {verClaves?'🙈':'👁'}
-                    </button>
-                    <button onClick={()=>setAccForm({unitId:selU, doorPin:a?.doorPin||'', wifiName:a?.wifiName||'',
-                      wifiPass:a?.wifiPass||'', notes:a?.notes||''})}
-                      title="Editar accesos"
-                      style={{background:'rgba(201,150,58,.15)',border:'1px solid rgba(201,150,58,.3)',
-                        borderRadius:9,color:'var(--gold)',padding:'7px 10px',fontSize:12,fontWeight:800,cursor:'pointer'}}>
-                      ✎
-                    </button>
-                  </div>
-                  {a?.notes&&(
-                    <div style={{width:'100%',fontSize:10,color:'rgba(255,255,255,.45)',marginTop:1}}>{a.notes}</div>
-                  )}
-                </div>
+                <button key={id} role="tab" aria-selected={on} onClick={()=>setUTab(id)} style={{height:34,border:'none',borderRadius:9,padding:'0 2px',
+                  background:on?'var(--surface)':'transparent',color:on?'var(--text)':'var(--muted)',fontFamily:'var(--sans)',fontSize:12,fontWeight:on?700:600,
+                  cursor:'pointer',boxShadow:on?'0 1px 2px rgba(31,23,12,.12)':'none',whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{lbl}</button>
               );
-            })()}
-
-            {/* Category pills */}
-            {Object.keys(catCounts).length>0&&(
-              <div style={{display:'flex',gap:5,flexWrap:'wrap'}}>
-                {Object.entries(catCounts).map(([cat,n])=>(
-                  <div key={cat} style={{fontSize:9,fontWeight:700,color:'rgba(255,255,255,.5)',background:'rgba(255,255,255,.07)',padding:'2px 7px',borderRadius:10,letterSpacing:.3,textTransform:'capitalize'}}>
-                    {cat} ({n})
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Tabs: Tareas / Fotos / Disponibilidad */}
-          <div style={{display:'flex',borderBottom:'1px solid var(--border)',marginBottom:12}}>
-            {[['tasks','Tareas'],['historial','Historial'],['photos','Fotos'],['availability','Reservas'],['preventivo','Preventivo']].map(([id,lbl])=>(
-              <button key={id} onClick={()=>setUTab(id)} style={{
-                flex:1,padding:'8px 4px',fontSize:12,fontWeight:700,border:'none',background:'none',
-                color:uTab===id?'var(--gold)':'var(--muted)',cursor:'pointer',
-                borderBottom:uTab===id?'2px solid var(--gold)':'2px solid transparent',
-                transition:'all .15s'
-              }}>{lbl}</button>
-            ))}
+            })}
           </div>
 
           {/* Level filters - only in tasks tab */}
-          {uTab==='tasks'&&<div style={{display:'flex',gap:5,marginBottom:12,paddingLeft:2,flexWrap:'wrap'}}>
+          {uTab==='tasks'&&<div style={{display:'flex',gap:6,marginBottom:12,flexWrap:'wrap'}}>
             {[['all','Todos'],['N1','N1'],['N2','N2'],['N3','N3']].map(([id,lbl])=>{
-              const [c,bg]=id==='all'?['var(--muted)','transparent']:(LEVEL_COLORS[id]||['var(--muted)','transparent']);
+              const on=lvl===id;
               return (
-                <button key={id} style={{padding:'5px 12px',borderRadius:7,fontSize:11,fontWeight:700,border:'1.5px solid',cursor:'pointer',transition:'all .12s',
-                  background:lvl===id?bg:'transparent',borderColor:lvl===id?c:'var(--border)',color:lvl===id?c:'var(--muted)'
-                }} onClick={()=>setLvl(id)}>{lbl}</button>
+                <button key={id} aria-pressed={on} onClick={()=>setLvl(id)} style={{height:30,padding:'0 12px',borderRadius:15,fontFamily:'var(--sans)',fontSize:12,cursor:'pointer',
+                  fontWeight:on?700:600,background:'var(--surface)',border:`1.5px solid ${on?'var(--text)':'var(--border)'}`,color:on?'var(--text)':'var(--muted)'}}>{lbl}</button>
               );
             })}
           </div>}
@@ -1838,54 +1897,51 @@ function UnitsScreen() {
               <div style={{display:'flex',flexDirection:'column',gap:7}}>
                 {unitActive.map(task=>{
                   const pc=pColor(task.priority);
+                  const due=task.dueDate?String(task.dueDate).slice(0,10):'';
+                  const od=due&&due<hoyISO;
+                  const nf=(task.photosStart?.length||0)+(task.photosComplete?.length||0) || ((task.photoStart?1:0)+(task.photoComplete?1:0));
                   return (
-                    <div key={task.id} className="tcard">
-                      <div className="tbar" style={{background:pc}}/>
-                      <div className="tbody" onClick={()=>setEditT(task)}>
-                        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:4}}>
-                          <div style={{display:'flex',gap:4,alignItems:'center'}}>
-                            <span style={{fontSize:9,color:pc,fontWeight:800,background:`${pc}18`,padding:'2px 6px',borderRadius:4}}>{task.level}</span>
-                            {task.category&&<span style={{fontSize:9,color:'var(--muted)',textTransform:'capitalize'}}>{task.category}</span>}
-                          </div>
-                          <span className="tprio" style={{color:pc}}>{PRIOS.find(p=>p.id===task.priority)?.label}</span>
+                    <div key={task.id} className="tcard" style={{display:'flex',gap:12,padding:'12px 12px 12px 0',borderRadius:16,background:'var(--surface)',border:'1px solid var(--border)',alignItems:'stretch'}}>
+                      <span style={{width:5,borderRadius:'0 4px 4px 0',background:pc,flexShrink:0}}/>
+                      <div onClick={()=>setEditT(task)} style={{flex:1,minWidth:0,display:'flex',flexDirection:'column',gap:4,cursor:'pointer'}}>
+                        <div style={{display:'flex',alignItems:'center',gap:6,fontSize:12,fontWeight:700,minWidth:0}}>
+                          <span style={{color:'var(--muted)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',textTransform:'capitalize'}}>{[task.level,task.category].filter(Boolean).join(' · ')}</span>
+                          {task.priority==='urgente'&&<span style={{marginLeft:'auto',flexShrink:0,fontSize:10,letterSpacing:.6,textTransform:'uppercase',color:'#fff',background:'var(--urgent)',borderRadius:6,padding:'2px 7px'}}>Urgente</span>}
+                          {task.status==='en_proceso'&&<span style={{marginLeft:task.priority==='urgente'?0:'auto',flexShrink:0,fontSize:10,fontWeight:700,color:'var(--gold)',background:'var(--gold-dim)',borderRadius:6,padding:'2px 7px'}}>En proceso</span>}
                         </div>
-                        <div className="ttitle">{task.title}</div>
-                        {task.description&&<div className="tdesc">{task.description}</div>}
-                        <div className="tmeta">
-                          {task.assignee&&<span className="mchip">👤 {task.assignee}</span>}
-                          {task.dueDate&&new Date(task.dueDate)<new Date()&&<span className="mchip mchip-od">⚠ Vencida</span>}
-                          <span style={{flex:1}}/>
-                          <span className={`sbadge sb-${task.status}`}>{STATS.find(s=>s.id===task.status)?.label}</span>
+                        <div style={{fontSize:15,fontWeight:700,lineHeight:1.3,color:'var(--text)'}}>{task.title}</div>
+                        <div style={{display:'flex',alignItems:'center',gap:6,flexWrap:'wrap',fontSize:12,color:'var(--muted)'}}>
+                          {task.assignee&&<span>{task.assignee}</span>}
+                          {due&&<>{task.assignee&&<span>·</span>}<span style={od?{color:'var(--urgent)',fontWeight:700}:{}}>{od?`Venció ${fISO(due)}`:due===hoyISO?'Vence hoy':`Vence ${fISO(due)}`}</span></>}
+                          {nf>0&&<span>📷 {nf}</span>}
                         </div>
                       </div>
-                      <div className="tactions">
-                        <button className="tact" onClick={e=>{e.stopPropagation();toggleDone(task);}}><Ic d={D.check} sz={14} col="var(--done)" sw={2.5}/></button>
-                        <button className="tact" onClick={e=>{e.stopPropagation();delTask(task);}}><Ic d={D.trash} sz={13} col="var(--urgent)"/></button>
-                      </div>
+                      <button aria-label="Marcar como completada" title="Completar" onClick={e=>{e.stopPropagation();toggleDone(task);}}
+                        style={{width:46,height:46,alignSelf:'center',borderRadius:13,flexShrink:0,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',
+                          border:'1.5px solid rgba(45,110,78,.3)',background:'rgba(45,110,78,.08)'}}>
+                        <Ic d={D.check} sz={21} col="var(--done)" sw={2.6}/>
+                      </button>
                     </div>
                   );
                 })}
 
                 {/* Completadas colapsables */}
                 {unitDone.length>0&&(
-                  <button onClick={()=>setShowDone(p=>!p)} style={{display:'flex',alignItems:'center',gap:6,background:'none',border:'none',cursor:'pointer',padding:'8px 2px',color:'var(--muted)'}}>
-                    <div style={{flex:1,height:1,background:'var(--border)'}}/>
-                    <span style={{fontSize:9,fontWeight:800,textTransform:'uppercase',letterSpacing:1,whiteSpace:'nowrap'}}>
-                      {showDone?'▲':'▼'} Completadas ({unitDone.length})
-                    </span>
-                    <div style={{flex:1,height:1,background:'var(--border)'}}/>
+                  <button onClick={()=>setShowDone(p=>!p)} style={{alignSelf:'flex-start',background:'none',border:'none',color:'var(--muted)',fontFamily:'var(--sans)',fontSize:13,fontWeight:600,padding:'8px 2px',cursor:'pointer'}}>
+                    {showDone?'Ocultar completadas':`Ver completadas (${unitDone.length})`}
                   </button>
                 )}
                 {showDone&&unitDone.map(task=>(
-                  <div key={task.id} className="tcard tdone">
-                    <div className="tbar" style={{background:'var(--done)'}}/>
-                    <div className="tbody" onClick={()=>setEditT(task)}>
-                      <div style={{fontSize:13,fontWeight:600,textDecoration:'line-through',color:'var(--muted)'}}>{task.title}</div>
-                      {task.category&&<div style={{fontSize:10,color:'var(--muted)',marginTop:2,textTransform:'capitalize'}}>{task.level} · {task.category}</div>}
+                  <div key={task.id} className="tcard" style={{display:'flex',gap:12,padding:'10px 12px 10px 0',borderRadius:16,background:'var(--surface)',border:'1px solid var(--border)',alignItems:'stretch',opacity:.75}}>
+                    <span style={{width:5,borderRadius:'0 4px 4px 0',background:'var(--done)',flexShrink:0}}/>
+                    <div onClick={()=>setEditT(task)} style={{flex:1,minWidth:0,display:'flex',flexDirection:'column',gap:3,cursor:'pointer'}}>
+                      <div style={{fontSize:14,fontWeight:600,textDecoration:'line-through',color:'var(--muted)'}}>{task.title}</div>
+                      {(task.level||task.category)&&<div style={{fontSize:11.5,color:'var(--muted)',textTransform:'capitalize'}}>{[task.level,task.category].filter(Boolean).join(' · ')}</div>}
                     </div>
-                    <div className="tactions">
-                      <button className="tact" onClick={e=>{e.stopPropagation();toggleDone(task);}}><Ic d={D.undo} sz={13} col="var(--muted)"/></button>
-                    </div>
+                    <button aria-label="Volver a abrir" title="Volver a abrir" onClick={e=>{e.stopPropagation();toggleDone(task);}}
+                      style={{width:40,height:40,alignSelf:'center',borderRadius:12,flexShrink:0,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',border:'1.5px solid var(--border)',background:'transparent'}}>
+                      <Ic d={D.undo} sz={16} col="var(--muted)"/>
+                    </button>
                   </div>
                 ))}
               </div>
@@ -1894,6 +1950,11 @@ function UnitsScreen() {
           </>}
         </div>
       </div>
+      )}
+      <style>{`
+        .ugrid-lado{width:340px;flex-shrink:0;overflow-y:auto;border-right:1px solid var(--border);background:var(--bg)}
+        @media (min-width:1300px){ .ugrid-lado{width:380px} }
+      `}</style>
       {lightbox&&(
         <div onClick={()=>setLightbox(null)} style={{position:'fixed',inset:0,background:'rgba(0,0,0,.93)',zIndex:200,display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',padding:16}}>
           <img src={lightbox.src} style={{maxWidth:'100%',maxHeight:'80vh',borderRadius:12,objectFit:'contain'}}/>
@@ -1947,7 +2008,7 @@ function UnitsScreen() {
         </div>
       )}
 
-      {showNew&&<NewTaskModal onClose={()=>setShowNew(false)} onSaved={()=>{setShowNew(false);reloadTasks();}} defaultUnitId={selU==='ALL'?undefined:selU}/>}
+      {showNew&&<NewTaskModal onClose={()=>setShowNew(false)} onSaved={()=>{setShowNew(false);reloadTasks();}} defaultUnitId={(selU==='ALL'||selU==='GRID')?undefined:selU}/>}
       {editT&&<TaskDetailModal task={editT} onClose={()=>setEditT(null)} onUpdated={()=>{setEditT(null);reloadTasks();}}/>}
     </div>
   );
