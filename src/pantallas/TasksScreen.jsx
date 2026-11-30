@@ -1,12 +1,15 @@
 // src/pantallas/TasksScreen.jsx — Porta al Sole
+// 2026-12-01: el archivo mensual sale como PDF de verdad (antes bajaba una página .html)
 // 2026-12-01: diseño nuevo — buscador en el encabezado, filtros en pastillas, tareas agrupadas (Vencidas / Hoy / Próximos días),
 //             tarjetas con botón ✓ grande; borrar pasa a estar dentro de la tarea
 // 2026-11-30: separado de App.jsx
 import React, { useState, useEffect, useCallback, createContext, useContext } from 'react';
 import { D, Ic, NewTaskModal, PRIOS, STATS, TaskDetailModal, UNIT_IDS, compressImage, pColor, uname, useAuth, vendidaHoy } from '../nucleo.jsx';
+import { htmlAPdf, entregarPdf, bajarHtml, PdfListo } from '../pdfDesdeHtml.jsx';
 
 /* TASKS SCREEN */
 function TasksScreen({ isDark, onThemeToggle }) {
+  const [pdfListo, setPdfListo] = useState(null);   // PDF listo para compartir (celular)
   const { user, authFetch, logout, tasks:allTasks, tasksFetching, fetchTasks, reloadTasks, setTasks, reservations } = useAuth();
   const tasks = allTasks || [];
   const loading = allTasks === null;
@@ -274,11 +277,14 @@ ${taskBlocks||'<p style="color:#8b7355;font-style:italic">No hay tareas registra
 <script>window.onload=()=>window.print()<\/script>
 </body></html>`;
 
-    const blob = new Blob([html], {type:'text/html'});
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `archivo-tareas-${monthLabel.replace(/\s/g,'-')}.html`;
-    a.click();
+    const nombre = `archivo-tareas-${monthLabel.replace(/\s/g,'-')}`;
+    try {
+      const pdf = await htmlAPdf(html);
+      entregarPdf(pdf, nombre+'.pdf', setPdfListo);
+    } catch (e) {
+      alert('No se pudo armar el PDF; se descarga la versión web.');
+      bajarHtml(html, nombre+'.html');
+    }
     setArchiveBusy(false);
     setShowArchivePicker(false);
   };
@@ -683,6 +689,7 @@ ${taskBlocks||'<p style="color:#8b7355;font-style:italic">No hay tareas registra
           </div>
         );
       })()}
+      <PdfListo p={pdfListo} onClose={()=>setPdfListo(null)}/>
     </div>
   );
 }

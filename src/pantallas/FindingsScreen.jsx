@@ -1,12 +1,15 @@
 // src/pantallas/FindingsScreen.jsx — Porta al Sole (separado de App.jsx el 2026-11-30, sin cambios de funcionamiento)
+// 2026-12-01: el reporte para la reunión sale como PDF de verdad (antes bajaba una página .html)
 // 2026-12-01 (etapa 4): diseño nuevo (encabezado oscuro, filtros en pastillas, tarjetas y botones más grandes). Mismo funcionamiento.
 import React, { useState, useEffect, useCallback, createContext, useContext } from 'react';
 import { D, Ic, UNIT_IDS, compressImage, uname, unameV, useAuth } from '../nucleo.jsx';
+import { htmlAPdf, entregarPdf, bajarHtml, PdfListo } from '../pdfDesdeHtml.jsx';
 
 /* FINDINGS SCREEN — hallazgos sobre el mantenimiento de Bocobay */
 // Registro separado de las tareas: una tarea es algo que hace Ricardo, un
 // hallazgo es algo que debe resolver Bocobay. Ciclos de vida distintos.
 function FindingsScreen() {
+  const [pdfListo, setPdfListo] = useState(null);   // PDF listo para compartir (celular)
   const { user, authFetch } = useAuth();
   const isAdmin = user?.username === 'admin';
 
@@ -253,11 +256,14 @@ ${bloques}
 <script>window.onload=()=>window.print()<\/script>
 </body></html>`;
 
-    const blob = new Blob([html],{type:'text/html'});
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `hallazgos-bocobay-${hoy()}.html`;
-    a.click();
+    const nombre = `hallazgos-bocobay-${hoy()}`;
+    try {
+      const pdf = await htmlAPdf(html);
+      entregarPdf(pdf, nombre+'.pdf', setPdfListo);
+    } catch (e) {
+      alert('No se pudo armar el PDF; se descarga la versión web.');
+      bajarHtml(html, nombre+'.html');
+    }
     setRepBusy(false);
   };
 
@@ -624,6 +630,7 @@ ${bloques}
             border:'1px solid rgba(255,255,255,.15)',color:'#fff',width:36,height:36,borderRadius:50,fontSize:20,cursor:'pointer'}}>×</button>
         </div>
       )}
+      <PdfListo p={pdfListo} onClose={()=>setPdfListo(null)}/>
     </div>
   );
 }

@@ -1,5 +1,6 @@
 // src/pantallas/ReservationsScreen.jsx — Porta al Sole (separado de App.jsx el 2026-11-30, sin cambios de funcionamiento)
 // 2026-12-01 (etapa 4): diseño nuevo (encabezado oscuro, filtros en pastillas, tarjetas y botones más grandes). Mismo funcionamiento.
+// 2026-12-01: el cuadro de ocupación pasa a tarjetas (punto de color, «Ocupada · sale X», «Llega en N días», huésped).
 import React, { useState, useEffect, useCallback, createContext, useContext } from 'react';
 import { API, NO_OPERATIVAS, UNIDADES_VENDIDAS, UNIT_IDS, aNumero, esNoOperativa, isoLocal, parseHostawayCSV, parseHostawayCancellationsCSV, soloDecimal, uname, unameV, unidadActivaEn, unidadesDeListado, useAuth, vendidaHoy } from '../nucleo.jsx';
 
@@ -1825,22 +1826,29 @@ function ReservationsScreen() {
                 <button onClick={()=>setViewDay(d=>addDays(d,1))} style={{width:28,height:28,borderRadius:7,border:'1px solid var(--border)',background:'var(--surface)',color:'var(--text)',fontSize:14,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center'}}>›</button>
               </div>
             </div>
-            <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>
+            <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(132px,1fr))',gap:8}}>
               {rentableUnits.map(uid=>{
-                const occ = reservations.some(r=>r.unitId===uid&&r.checkIn<=viewDay&&r.checkOut>=viewDay);
-                const soon = !occ&&reservations.some(r=>r.unitId===uid&&r.checkIn>viewDay&&Math.ceil((r.checkIn-viewDay)/(1000*60*60*24))<=3);
-                const res = occ ? reservations.find(r=>r.unitId===uid&&r.checkIn<=viewDay&&r.checkOut>=viewDay) : null;
+                const DIA=1000*60*60*24;
+                const res  = reservations.find(r=>r.unitId===uid&&r.checkIn<=viewDay&&r.checkOut>=viewDay);
+                const occ  = !!res;
+                const prox = !occ ? reservations.filter(r=>r.unitId===uid&&r.checkIn>viewDay).sort((a,b)=>a.checkIn-b.checkIn)[0] : null;
+                const dias = prox ? Math.ceil((prox.checkIn-viewDay)/DIA) : null;
+                const soon = dias!==null && dias<=3;
+                const fC = d => d.toLocaleDateString('es',{day:'numeric',month:'short'}).replace('.','');
+                const sale = res && res.checkOut.toDateString()===viewDay.toDateString();
+                const txt = occ ? (sale?'Sale este día':`Ocupada · sale ${fC(res.checkOut)}`)
+                  : soon ? (dias<=1?'Llega mañana':`Llega en ${dias} días`)
+                  : prox ? `Libre · llega ${fC(prox.checkIn)}` : 'Libre';
+                const col = occ ? 'var(--done)' : soon ? 'var(--gold)' : 'var(--muted)';
+                const quien = occ ? (res.isOwner?'Propietario':res.guest) : soon ? (prox.isOwner?'Propietario':prox.guest) : '';
                 return (
-                  <div key={uid} style={{
-                    background:occ?'rgba(184,50,50,.1)':soon?'rgba(201,150,58,.08)':'rgba(45,110,78,.08)',
-                    border:`1.5px solid ${occ?'rgba(184,50,50,.3)':soon?'rgba(201,150,58,.25)':'rgba(45,110,78,.2)'}`,
-                    borderRadius:10,padding:'8px 10px',minWidth:72,
-                  }}>
-                    <div style={{fontSize:13,fontWeight:800,color:occ?'var(--urgent)':soon?'var(--gold)':'var(--done)',fontFamily:'var(--serif)'}}>{uname(uid)}</div>
-                    <div style={{fontSize:9,fontWeight:700,color:occ?'var(--urgent)':soon?'var(--gold)':'var(--done)',textTransform:'uppercase',letterSpacing:.5,marginTop:2}}>
-                      {occ?'OCUPADA':soon?'PRÓX.':'LIBRE'}
+                  <div key={uid} style={{background:'var(--surface)',border:'1px solid var(--border)',borderRadius:14,padding:'10px 12px',display:'flex',flexDirection:'column',gap:3,minWidth:0}}>
+                    <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:6}}>
+                      <span style={{fontFamily:'var(--serif)',fontSize:19,fontWeight:700,color:'var(--text)',lineHeight:1.1}}>{uname(uid)}</span>
+                      <span style={{width:9,height:9,borderRadius:'50%',flexShrink:0,background:occ?'var(--done)':soon?'var(--gold)':'#c9b896'}}/>
                     </div>
-                    {res&&<div style={{fontSize:9,color:'var(--muted)',marginTop:3,maxWidth:90,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{res.guest}</div>}
+                    <span style={{fontSize:11.5,fontWeight:700,color:col,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{txt}</span>
+                    {quien&&<span style={{fontSize:11.5,color:'var(--muted)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{quien}</span>}
                   </div>
                 );
               })}

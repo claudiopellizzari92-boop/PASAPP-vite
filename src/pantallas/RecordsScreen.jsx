@@ -1,7 +1,9 @@
 // src/pantallas/RecordsScreen.jsx — Porta al Sole (separado de App.jsx el 2026-11-30, sin cambios de funcionamiento)
+// 2026-12-01: el informe mensual sale como PDF de verdad (antes bajaba una página .html)
 // 2026-12-01 (etapa 4): diseño nuevo (encabezado oscuro, filtros en pastillas, tarjetas y botones más grandes). Mismo funcionamiento.
 import React, { useState, useEffect, useCallback, createContext, useContext } from 'react';
 import { D, Ic, SPECIAL, UNIT_IDS, aNumero, soloDecimal, uname, unameV, useAuth, vendidaHoy } from '../nucleo.jsx';
+import { htmlAPdf, entregarPdf, bajarHtml, PdfListo } from '../pdfDesdeHtml.jsx';
 
 /* MEASUREMENT DETAIL MODAL */
 function MeasDetailModal({ meas, type, unit2, measurements, uname, authFetch, onClose, onUpdated }) {
@@ -95,6 +97,7 @@ function MeasDetailModal({ meas, type, unit2, measurements, uname, authFetch, on
 
 /* RECORDS SCREEN */
 function RecordsScreen() {
+  const [pdfListo, setPdfListo] = useState(null);   // PDF listo para compartir (celular)
   const { user, authFetch, measurements:globalM, measFetching, fetchMeasurements, reloadMeasurements, setMeasurements, reservations } = useAuth();
   const isAdmin = user?.username === 'admin';
   const measurements = globalM || [];
@@ -669,7 +672,9 @@ function RecordsScreen() {
     a.click();
   };
 
-  const downloadPDF = () => {
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const downloadPDF = async () => {
+    if (pdfBusy) return;
     const { monthLabel, exportRows, unit, wks } = getMonthExportData();
     const th = (txt, align='left') => `<th style="padding:7px 10px;text-align:${align};font-size:9px;text-transform:uppercase;letter-spacing:1px;color:#8b7355;border-bottom:2px solid #c9963a;white-space:nowrap">${txt}</th>`;
     const perNightUnit = type==='agua' ? 'L/noche' : 'kWh/noche';
@@ -738,11 +743,16 @@ function RecordsScreen() {
     <script>window.onload=()=>window.print()<\/script>
     </body></html>`;
 
-    const blob = new Blob([html], {type:'text/html'});
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `registros-${type}-${monthLabel.replace(/\s/g,'-')}.html`;
-    a.click();
+    const nombre = `registros-${type}-${monthLabel.replace(/\s/g,'-')}`;
+    setPdfBusy(true);
+    try {
+      const pdf = await htmlAPdf(html);
+      entregarPdf(pdf, nombre+'.pdf', setPdfListo);
+    } catch (e) {
+      alert('No se pudo armar el PDF; se descarga la versión web.');
+      bajarHtml(html, nombre+'.html');
+    }
+    setPdfBusy(false);
   };
 
   // ── Render ────────────────────────────────────────────────────
@@ -1337,6 +1347,7 @@ function RecordsScreen() {
           </div>
         );
       })()}
+      <PdfListo p={pdfListo} onClose={()=>setPdfListo(null)}/>
     </div>
   );
 }

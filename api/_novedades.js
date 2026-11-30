@@ -7,6 +7,29 @@
 
 export const NOVEDADES = [
   {
+    id: 11,
+    fecha: '2026-12-01',
+    para: 'todos',
+    titulo: 'Informes en PDF y ocupación más clara',
+    puntos: [
+      'El archivo mensual de Tareas, el informe de Registros y el reporte de Bocobay ahora salen como PDF de verdad, con fotos.',
+      'En el celular aparece «Compartir / Guardar» para mandarlo por WhatsApp, correo o guardarlo en Archivos.',
+      'En Reservas, el cuadro de ocupación ahora son tarjetas: ocupada, llega en pocos días o libre, con el nombre del huésped.',
+    ],
+  },
+  {
+    id: 12,
+    fecha: '2026-12-01',
+    para: 'supervisor',
+    titulo: 'Gasto de mantenimiento por unidad',
+    puntos: [
+      'En la ficha de cada unidad: lo gastado en mantenimiento y repuestos este año y el anterior, más limpieza y servicios.',
+      'Toca «Ver últimos» para ver los últimos gastos de esa unidad.',
+      'En Unidades → Resumen general hay un ranking de las unidades que más gastan en el año.',
+      'Usa los gastos que ya cargas en Reservas → Ingresos.',
+    ],
+  },
+  {
     id: 10,
     fecha: '2026-12-01',
     para: 'todos',

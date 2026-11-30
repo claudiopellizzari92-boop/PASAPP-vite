@@ -5,6 +5,8 @@
 //   huésped, accesos, pestañas y tareas con el botón ✓. En computadora la lista queda a
 //   la izquierda y la unidad elegida a la derecha. Informes, accesos, plantillas, fotos y
 //   reservas funcionan igual que antes.
+// 2026-12-01: gasto de mantenimiento por unidad (solo administrador): tarjeta en la
+//   ficha de la unidad y ranking en «Resumen general». Usa los gastos de Reservas → Ingresos.
 import React, { useState, useEffect, useCallback, createContext, useContext } from 'react';
 import { D, Ic, NO_OPERATIVAS, NewTaskModal, PRIOS, SPECIAL, STATS, TaskDetailModal, UNIDADES_VENDIDAS, UNIT_IDS, esNoOperativa, pColor, parseHostawayCSV, parseHostawayCancellationsCSV, uname, useAuth, vendidaHoy } from '../nucleo.jsx';
 
@@ -17,7 +19,7 @@ const esCondoHOA = (e) => e.category==='hoa' || /condominio|condominium/i.test(e
 
 /* UNITS SCREEN */
 function UnitsScreen() {
-  const { user, authFetch, tasks:allTasks, fetchTasks, setTasks, reservations, setReservations, saveReservations, setCancellations, saveCancellations, maintTemplates, fetchMaintTemplates, saveMaintTemplate, deleteMaintTemplate } = useAuth();
+  const { user, authFetch, tasks:allTasks, fetchTasks, setTasks, reservations, setReservations, saveReservations, setCancellations, saveCancellations, maintTemplates, fetchMaintTemplates, saveMaintTemplate, deleteMaintTemplate, expenses } = useAuth();
   const tasks = allTasks || [];
   const loading = allTasks === null;
   const isAdmin = user?.username === 'admin';
@@ -907,7 +909,15 @@ function UnitsScreen() {
     if(ut.length) return {txt:`${ut.length} pendiente${ut.length>1?'s':''}`, col:'var(--muted)', n:ut.length};
     return {txt:'Al día', col:'var(--muted)', n:0};
   };
-  const abrirUnidad = uid => { setSelU(uid); setShowDone(false); setUTab('tasks'); setLvl('all');
+  // ── Gasto de mantenimiento por unidad (solo administrador) ──
+  const [verGastos, setVerGastos] = useState(false);
+  const CAT_MANT = ['mantenimiento','repuestos'];
+  const CAT_OPER = ['limpieza','servicios'];
+  const fmtUsd = n => '$'+Math.round(n).toLocaleString('en-US');
+  const gastosDe = (uid, anio) => (Array.isArray(expenses)?expenses:[])
+    .filter(e=>Number(e.unitId)===Number(uid) && String(e.date||'').startsWith(String(anio)));
+  const sumaCat = (lista, cats) => lista.filter(e=>cats.includes(String(e.category||'').toLowerCase())).reduce((t,e)=>t+(Number(e.amount)||0),0);
+  const abrirUnidad = uid => { setSelU(uid); setShowDone(false); setVerGastos(false); setUTab('tasks'); setLvl('all');
     setTimeout(()=>{ const c=document.querySelector('.ucontent'); if(c) c.scrollTop=0; },0); };
 
   const renderGrid = (compacto) => {
@@ -1145,6 +1155,29 @@ function UnitsScreen() {
                     </div>
                   )}
 
+                  {isAdmin&&Array.isArray(expenses)&&(()=>{
+                    const anio = new Date().getFullYear();
+                    const filas = UNIT_IDS.filter(u=>!SPECIAL[u]).map(u=>({uid:u, m:sumaCat(gastosDe(u,anio),CAT_MANT)})).filter(x=>x.m>0).sort((a,b)=>b.m-a.m);
+                    if (!filas.length) return null;
+                    const max = filas[0].m, total = filas.reduce((t,x)=>t+x.m,0);
+                    return (
+                      <div>
+                        <div className="dash-section-title" style={{marginBottom:8}}>Gasto de mantenimiento {anio} · {fmtUsd(total)}</div>
+                        <div style={{display:'flex',flexDirection:'column',gap:5}}>
+                          {filas.map(x=>(
+                            <div key={x.uid} onClick={()=>abrirUnidad(x.uid)} style={{display:'flex',alignItems:'center',gap:9,cursor:'pointer'}}>
+                              <div style={{width:74,flexShrink:0,fontSize:11,fontWeight:700,color:'var(--gold)'}}>{uname(x.uid)}</div>
+                              <div style={{flex:1,height:7,background:'var(--border)',borderRadius:4,overflow:'hidden',minWidth:20}}>
+                                <div style={{height:'100%',width:(x.m/max*100)+'%',borderRadius:4,background:'var(--gold)'}}/>
+                              </div>
+                              <div style={{width:78,flexShrink:0,textAlign:'right',fontSize:12,fontWeight:700,color:'var(--text)'}}>{fmtUsd(x.m)}</div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   <div>
                     <div className="dash-section-title" style={{marginBottom:8}}>Carga por unidad</div>
                     <div style={{display:'flex',flexDirection:'column',gap:5}}>
@@ -1315,6 +1348,39 @@ function UnitsScreen() {
               {isAdmin&&<button onClick={exportUnitIncomePDF} title="Informe de ingresos para venta/inversores" style={{height:44,padding:'0 14px',border:'1.5px solid var(--border)',borderRadius:12,background:'var(--surface)',color:'var(--text)',fontFamily:'var(--sans)',fontSize:13,fontWeight:600,cursor:'pointer'}}>Ingresos</button>}
             </div>
           )}
+
+          {/* Gastos de mantenimiento (solo administrador) */}
+          {isAdmin&&Array.isArray(expenses)&&!SPECIAL[selU]&&(()=>{
+            const anio = new Date().getFullYear();
+            const este = gastosDe(selU, anio), pasado = gastosDe(selU, anio-1);
+            const mEste = sumaCat(este, CAT_MANT), mPasado = sumaCat(pasado, CAT_MANT), oEste = sumaCat(este, CAT_OPER);
+            const ultimos = [...este, ...pasado].filter(e=>CAT_MANT.includes(String(e.category||'').toLowerCase()))
+              .sort((a,b)=>String(b.date).localeCompare(String(a.date))).slice(0,5);
+            if (!este.length && !pasado.length) return null;
+            return (
+              <div style={{background:'var(--surface)',border:'1px solid var(--border)',borderRadius:16,padding:'12px 14px',marginTop:10,display:'flex',flexDirection:'column',gap:8}}>
+                <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8}}>
+                  <span style={{fontSize:14,fontWeight:700,color:'var(--text)'}}>Gastos de mantenimiento</span>
+                  {ultimos.length>0&&<button onClick={()=>setVerGastos(v=>!v)} style={{background:'none',border:'none',color:'var(--gold)',fontSize:12.5,fontWeight:700,cursor:'pointer',padding:'4px 0',fontFamily:'var(--sans)'}}>{verGastos?'Ocultar':'Ver últimos'}</button>}
+                </div>
+                <div style={{display:'grid',gridTemplateColumns:'repeat(3,minmax(0,1fr))',gap:8}}>
+                  {[[fmtUsd(mEste),`En ${anio}`],[fmtUsd(mPasado),`En ${anio-1}`],[fmtUsd(oEste),'Limpieza y serv.']].map(([n,l],i)=>(
+                    <div key={i} style={{background:'var(--bg)',borderRadius:12,padding:'8px 10px',minWidth:0}}>
+                      <div style={{fontSize:17,fontWeight:700,color:i===0?'var(--text)':'var(--muted)',lineHeight:1.2}}>{n}</div>
+                      <div style={{fontSize:11,color:'var(--muted)',whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{l}</div>
+                    </div>
+                  ))}
+                </div>
+                {verGastos&&ultimos.map(e=>(
+                  <div key={e.id||e.date+e.concept} style={{display:'flex',alignItems:'baseline',gap:8,fontSize:12.5,borderTop:'1px solid var(--border)',paddingTop:6}}>
+                    <span style={{color:'var(--muted)',flexShrink:0,width:62}}>{fISO(e.date)}</span>
+                    <span style={{flex:1,minWidth:0,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',color:'var(--text)'}}>{e.concept||'(sin concepto)'}</span>
+                    <span style={{fontWeight:700,color:'var(--text)',flexShrink:0}}>{fmtUsd(e.amount)}</span>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
 
           {/* Pestañas (control segmentado) */}
           <div role="tablist" aria-label="Secciones de la unidad" className="hide-scroll" style={{margin:'8px 0 12px',background:'rgba(139,115,85,.16)',borderRadius:12,padding:4,display:'grid',gridTemplateColumns:'repeat(5,minmax(0,1fr))',gap:2}}>
