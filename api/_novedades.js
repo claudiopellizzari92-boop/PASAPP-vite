@@ -7,6 +7,18 @@
 
 export const NOVEDADES = [
   {
+    id: 10,
+    fecha: '2026-12-01',
+    para: 'todos',
+    titulo: 'Diseño nuevo en el resto de la app',
+    puntos: [
+      'Registros, Reservas, Facturas, Bocobay y Usuarios tienen el mismo estilo que Tareas y Unidades.',
+      'Las ventanas para crear o editar tienen campos y botones más grandes.',
+      'Con una ventana abierta, el botón ✦ del asistente y el menú de abajo ya no tapan Guardar ni Cancelar.',
+      'En Bocobay y Usuarios los botones de agregar ya no quedan debajo del ✦.',
+    ],
+  },
+  {
     id: 9,
     fecha: '2026-12-01',
     para: 'todos',

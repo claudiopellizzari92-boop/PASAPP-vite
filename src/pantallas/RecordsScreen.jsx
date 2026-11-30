@@ -1,4 +1,5 @@
 // src/pantallas/RecordsScreen.jsx — Porta al Sole (separado de App.jsx el 2026-11-30, sin cambios de funcionamiento)
+// 2026-12-01 (etapa 4): diseño nuevo (encabezado oscuro, filtros en pastillas, tarjetas y botones más grandes). Mismo funcionamiento.
 import React, { useState, useEffect, useCallback, createContext, useContext } from 'react';
 import { D, Ic, SPECIAL, UNIT_IDS, aNumero, soloDecimal, uname, unameV, useAuth, vendidaHoy } from '../nucleo.jsx';
 
@@ -748,15 +749,15 @@ function RecordsScreen() {
   return (
     <div style={{display:'flex',flexDirection:'column',height:'100%',overflow:'hidden'}}>
       <div className="rhead">
-        <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:8,gap:8}}>
+        <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:12,gap:8}}>
           <div className="header-title" style={{minWidth:0,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>Registros</div>
           {/* Tres botones con texto no entran en pantalla angosta: van como
               íconos, con el nombre en el title. flexShrink:0 evita que se
               pisen entre sí cuando falta espacio. */}
           <div style={{display:'flex',gap:6,position:'relative',alignItems:'center',flexShrink:0}}>
             {(()=>{
-              const est = {background:'rgba(201,150,58,.15)',border:'1px solid rgba(201,150,58,.3)',
-                color:'var(--gold2)',width:32,height:32,borderRadius:8,display:'flex',
+              const est = {background:'#2d2316',border:'1px solid #3a2f20',
+                color:'#e8dcc4',width:40,height:40,borderRadius:10,display:'flex',
                 alignItems:'center',justifyContent:'center',padding:0,flexShrink:0,cursor:'pointer'};
               const puedeCargar = viewMode==='week' || (esLuz && viewMode==='month');
               return (
@@ -782,8 +783,8 @@ function RecordsScreen() {
               );
             })()}
             {isAdmin&&<button className="hbtn" title="Exportar" onClick={()=>setShowExport(v=>!v)}
-              style={{width:32,height:32,borderRadius:8,padding:0,display:'flex',alignItems:'center',
-                justifyContent:'center',fontSize:17,fontWeight:700,lineHeight:1,flexShrink:0}}>⋯</button>}
+              style={{width:40,height:40,borderRadius:10,padding:0,display:'flex',alignItems:'center',background:'#2d2316',border:'1px solid #3a2f20',color:'#e8dcc4',
+                justifyContent:'center',fontSize:18,fontWeight:700,lineHeight:1,flexShrink:0}}>⋯</button>}
             {showExport&&(
               <>
                 <div onClick={()=>setShowExport(false)} style={{position:'fixed',inset:0,zIndex:40}}/>
@@ -804,21 +805,29 @@ function RecordsScreen() {
         </div>
 
         {/* Type selector */}
-        <div className="rtype-row">
-          <button className={`rtbtn ${type==='agua'?'rt-agua':''}`} style={{opacity:type==='agua'?1:.45}} onClick={()=>setType('agua')}>💧 Agua</button>
-          <button className={`rtbtn ${type==='luz'?'rt-luz':''}`}  style={{opacity:type==='luz'?1:.45}}
-            onClick={()=>{ setType('luz'); if(viewMode==='week'){ setViewMode('month'); setOffset(0); } }}>⚡ Luz</button>
+        <div role="tablist" aria-label="Tipo de registro" style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:4,background:'#2d2316',borderRadius:12,padding:4,marginBottom:10}}>
+          {[['agua','💧 Agua','#5dade2'],['luz','⚡ Luz','#f0c56b']].map(([id,lbl,col])=>{
+            const on=type===id;
+            return (
+              <button key={id} role="tab" aria-selected={on}
+                onClick={()=>{ setType(id); if(id==='luz'&&viewMode==='week'){ setViewMode('month'); setOffset(0); } }}
+                style={{height:36,border:'none',borderRadius:9,cursor:'pointer',fontFamily:'var(--sans)',fontSize:13.5,fontWeight:700,
+                  background:on?'#f7f2eb':'transparent',color:on?'#1a1208':'#cdbb9c',boxShadow:on?'0 1px 2px rgba(0,0,0,.25)':'none'}}>
+                <span style={{color:on?col:'inherit',filter:on?'none':'grayscale(1)'}}>{lbl.split(' ')[0]}</span> {lbl.split(' ')[1]}
+              </button>
+            );
+          })}
         </div>
 
         {/* View mode selector */}
-        <div style={{display:'flex',gap:4,marginBottom:8}}>
+        <div style={{display:'flex',gap:6,marginBottom:8}}>
           {(esLuz?['month','year']:['week','month','year']).map(m=>(
-            <button key={m} onClick={()=>{setViewMode(m);setOffset(0);}} style={{
-              flex:1,padding:'5px 4px',borderRadius:7,border:'1.5px solid',fontFamily:'var(--sans)',
-              fontSize:11,fontWeight:700,cursor:'pointer',transition:'all .12s',
-              background:viewMode===m?'rgba(201,150,58,.18)':'rgba(255,255,255,.04)',
-              borderColor:viewMode===m?'rgba(201,150,58,.45)':'rgba(255,255,255,.08)',
-              color:viewMode===m?'var(--gold2)':'rgba(255,255,255,.35)',
+            <button key={m} aria-pressed={viewMode===m} onClick={()=>{setViewMode(m);setOffset(0);}} style={{
+              flex:1,height:34,borderRadius:17,fontFamily:'var(--sans)',
+              fontSize:13,fontWeight:viewMode===m?700:600,cursor:'pointer',transition:'all .12s',
+              background:viewMode===m?'var(--gold)':'transparent',
+              border:viewMode===m?'1.5px solid var(--gold)':'1.5px solid #3a2f20',
+              color:viewMode===m?'#1a1208':'#cdbb9c',
             }}>
               {m==='week'?'Semana':m==='month'?'Mes':'Año'}
             </button>
@@ -831,15 +840,15 @@ function RecordsScreen() {
           <div className="rwlbl">{periodLabel()}</div>
           <button className="rwbtn" onClick={()=>setOffset(o=>Math.max(0,o-1))} disabled={offset===0} style={{opacity:offset===0?.3:1}}>›</button>
         </div>
-        <div style={{fontSize:10,color:'rgba(255,255,255,.3)',textAlign:'center',marginTop:2}}>{periodSub()}</div>
+        <div style={{fontSize:11.5,color:'#cdbb9c',textAlign:'center',marginTop:2}}>{periodSub()}</div>
         {/* Toggle vista comparativa */}
         <button onClick={()=>setShowCompare(c=>!c)} style={{
-          width:'100%',marginTop:8,padding:'6px',borderRadius:7,border:'1.5px solid',
-          fontSize:11,fontWeight:700,cursor:'pointer',transition:'all .12s',
-          display:'flex',alignItems:'center',justifyContent:'center',gap:6,
-          background:showCompare?'rgba(201,150,58,.18)':'rgba(255,255,255,.04)',
-          borderColor:showCompare?'rgba(201,150,58,.45)':'rgba(255,255,255,.08)',
-          color:showCompare?'var(--gold2)':'rgba(255,255,255,.4)',
+          width:'100%',marginTop:10,height:38,borderRadius:12,border:'1px solid',fontFamily:'var(--sans)',
+          fontSize:13,fontWeight:700,cursor:'pointer',transition:'all .12s',
+          display:'flex',alignItems:'center',justifyContent:'center',gap:7,
+          background:showCompare?'rgba(217,164,65,.18)':'#2d2316',
+          borderColor:showCompare?'rgba(217,164,65,.5)':'#3a2f20',
+          color:showCompare?'#f0c56b':'#e8dcc4',
         }}>
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="20" x2="12" y2="10"/><line x1="18" y1="20" x2="18" y2="4"/><line x1="6" y1="20" x2="6" y2="16"/></svg>
           {showCompare?'Ver detalle':'Comparar unidades'}

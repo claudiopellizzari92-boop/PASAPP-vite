@@ -1,3 +1,4 @@
+/* src/styles.css — Porta al Sole · 2026-12-01: se agrega al final el bloque "ETAPA 4" (diseño nuevo) */
 :root{
       --bg:#f7f2eb;
       --surface:#ffffff;
@@ -376,3 +377,38 @@
       /* Registros: tarjetas de unidades en dos columnas */
       .rec-grid{display:grid !important;grid-template-columns:1fr 1fr;gap:10px;align-items:start}
     }
+
+
+    /* ═══ ETAPA 4 (2026-12-01): diseño nuevo en Registros, Reservas, Facturas,
+       Bocobay, Usuarios y en las ventanas de crear/editar ═══ */
+    html,body{margin:0}
+    .header{background:#1a1208;height:auto;min-height:66px;padding:18px 14px 14px;border-bottom:none;align-items:flex-end;gap:10px}
+    .header-title{font-size:28px;color:#f7f2eb;line-height:1}
+    .header > div:not(.header-title){color:#cdbb9c !important;font-size:12.5px !important}
+    .rhead{background:#1a1208;padding:18px 14px 14px;border-bottom:none}
+    .rwlbl{font-size:20px;color:#f7f2eb;font-weight:700}
+    .rhead .rwbtn{width:34px;height:34px}
+    .rwbtn{width:38px;height:38px;border-radius:11px;background:#2d2316;border:1px solid #3a2f20;color:#e8dcc4;display:flex;align-items:center;justify-content:center;padding:0;font-size:20px}
+    .rrec{border-radius:16px;margin:0 14px 8px}
+    .rrec-row{padding:12px 14px}
+    .rrec-name{font-size:14px}
+    .rec-grid{padding-top:12px}
+    .modal{border-radius:22px 22px 0 0;padding:6px 18px 32px}
+    .mtitle{font-size:26px;font-weight:700}
+    .mlbl{font-size:11px;letter-spacing:.6px}
+    .minp{border-radius:12px;padding:12px 13px;font-size:15px}
+    .cchip{border-radius:18px;padding:8px 14px;font-size:13px}
+    .cchip.csel{background:#1f170c;border-color:#1f170c}
+    .mcancel{border-radius:12px;min-height:48px}
+    .msave{border-radius:12px;min-height:48px;background:var(--gold);color:#1a1208}
+    .sec-pad{padding:14px;gap:10px}
+    .uucard{border-radius:16px;padding:14px 16px;gap:13px}
+    .uuav{width:46px;height:46px;background:#1f170c;color:#e0b45e;font-size:21px}
+    .ibtn{width:40px;height:40px;border-radius:12px}
+    /* Con una ventana abierta (crear/editar, detalle de tarea) se oculta el botón ✦
+       del asistente, que si no tapaba el botón Guardar */
+    body:has(.overlay) button[aria-label="Asistente IA"],
+    body:has(.dm-overlay) button[aria-label="Asistente IA"]{display:none !important}
+    .modal,.minp{box-sizing:border-box}
+    /* Con una ventana abierta el menú de abajo queda detrás, así se ven sus botones Guardar/Cancelar */
+    body:has(.overlay) .nav, body:has(.dm-overlay) .nav{z-index:auto !important}

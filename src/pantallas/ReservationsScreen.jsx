@@ -1,4 +1,5 @@
 // src/pantallas/ReservationsScreen.jsx — Porta al Sole (separado de App.jsx el 2026-11-30, sin cambios de funcionamiento)
+// 2026-12-01 (etapa 4): diseño nuevo (encabezado oscuro, filtros en pastillas, tarjetas y botones más grandes). Mismo funcionamiento.
 import React, { useState, useEffect, useCallback, createContext, useContext } from 'react';
 import { API, NO_OPERATIVAS, UNIDADES_VENDIDAS, UNIT_IDS, aNumero, esNoOperativa, isoLocal, parseHostawayCSV, parseHostawayCancellationsCSV, soloDecimal, uname, unameV, unidadActivaEn, unidadesDeListado, useAuth, vendidaHoy } from '../nucleo.jsx';
 
@@ -592,10 +593,10 @@ function ReservationsScreen() {
   return (
     <div style={{display:'flex',flexDirection:'column',height:'100%',overflow:'hidden'}}>
       {/* HEADER - solid block, content scrolls below */}
-      <div style={{flexShrink:0,background:'var(--dark2)',borderBottom:'1px solid rgba(201,150,58,.15)'}}>
-        <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'14px 16px 10px'}}>
-          <div style={{fontFamily:'var(--serif)',fontSize:22,fontWeight:700,color:'#fff'}}>Reservas</div>
-          <label style={{display:'flex',alignItems:'center',gap:5,background:'rgba(201,150,58,.15)',color:'var(--gold)',border:'1px solid rgba(201,150,58,.3)',borderRadius:8,padding:'6px 10px',fontSize:10,fontWeight:800,cursor:'pointer',flexShrink:0}}>
+      <div style={{flexShrink:0,background:'#1a1208'}}>
+        <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,padding:'18px 14px 12px'}}>
+          <div style={{fontFamily:'var(--serif)',fontSize:28,fontWeight:700,color:'#f7f2eb',lineHeight:1}}>Reservas</div>
+          <label style={{display:'flex',alignItems:'center',gap:6,background:'#2d2316',color:'#e8dcc4',border:'1px solid #3a2f20',borderRadius:10,height:40,padding:'0 12px',fontSize:12.5,fontWeight:700,cursor:'pointer',flexShrink:0}}>
             &#8635; {reservations.length>0?'Actualizar CSV':'Subir CSV'}
             {/* multiple: Hostaway corta la exportación en 1000 filas, así que el
                 histórico sale en varios archivos. Se procesan juntos: si se
@@ -756,27 +757,29 @@ function ReservationsScreen() {
           </label>
         </div>
         {reservations.length>0&&<>
-        <div style={{display:'flex',borderBottom:'1px solid rgba(255,255,255,.08)',margin:'0 16px'}}>
-          {[['overview','Resumen'],['calendar','Calendario'],...(isAdmin?[['ingresos','Ingresos']]:[]  )].map(([id,lbl])=>(
-            <button key={id} onClick={()=>setActiveTab(id)} style={{
-              flex:1,padding:'8px 4px',fontSize:11,fontWeight:700,border:'none',background:'none',
-              color:activeTab===id?'var(--gold)':'rgba(255,255,255,.35)',cursor:'pointer',
-              borderBottom:activeTab===id?'2px solid var(--gold)':'2px solid transparent',
-            }}>{lbl}</button>
-          ))}
-        </div>
-        <div style={{display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:6,padding:'10px 16px 14px'}}>
+        <div style={{display:'grid',gridTemplateColumns:'repeat(4,minmax(0,1fr))',gap:8,padding:'0 14px 12px'}}>
           {[
-            {n:occupiedNow.length+'/'+rentableActivas.length, l:'Ocupadas', c:'var(--urgent)'},
-            {n:getMonthOcc('all',now.getFullYear(),now.getMonth())+'%', l:'Este mes', c:'var(--gold)'},
-            {n:reservations.filter(r=>r.checkIn>=new Date(now.getFullYear(),0,1)).length, l:''+now.getFullYear(), c:'var(--gold2)'},
-            {n:thisWeek.length, l:'Sem. actual', c:'var(--done)'},
+            {n:occupiedNow.length+'/'+rentableActivas.length, l:'Ocupadas', c:'#9ed8b4'},
+            {n:getMonthOcc('all',now.getFullYear(),now.getMonth())+'%', l:'Este mes', c:'#f0c56b'},
+            {n:reservations.filter(r=>r.checkIn>=new Date(now.getFullYear(),0,1)).length, l:'En '+now.getFullYear(), c:'#e8dcc4'},
+            {n:thisWeek.length, l:'Esta semana', c:'#ff8a7a'},
           ].map((k,i)=>(
-            <div key={i} style={{background:'rgba(255,255,255,.06)',border:'1px solid rgba(255,255,255,.08)',borderRadius:10,padding:'9px 6px',textAlign:'center'}}>
-              <div style={{fontSize:18,fontWeight:800,fontFamily:'var(--serif)',color:k.c,lineHeight:1}}>{k.n}</div>
-              <div style={{fontSize:8,color:'rgba(255,255,255,.4)',textTransform:'uppercase',letterSpacing:.4,marginTop:4,fontWeight:700,lineHeight:1}}>{k.l}</div>
+            <div key={i} style={{background:'#2d2316',borderRadius:12,padding:'8px 10px',display:'flex',flexDirection:'column',minWidth:0}}>
+              <span style={{fontSize:19,fontWeight:700,color:k.c,lineHeight:1.2,whiteSpace:'nowrap'}}>{k.n}</span>
+              <span style={{fontSize:11,color:'#cdbb9c',whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{k.l}</span>
             </div>
           ))}
+        </div>
+        <div role="tablist" aria-label="Secciones de reservas" style={{display:'grid',gridTemplateColumns:`repeat(${isAdmin?3:2},minmax(0,1fr))`,gap:4,background:'#2d2316',borderRadius:12,padding:4,margin:'0 14px 14px'}}>
+          {[['overview','Resumen'],['calendar','Calendario'],...(isAdmin?[['ingresos','Ingresos']]:[]  )].map(([id,lbl])=>{
+            const on=activeTab===id;
+            return (
+              <button key={id} role="tab" aria-selected={on} onClick={()=>setActiveTab(id)} style={{
+                height:36,border:'none',borderRadius:9,cursor:'pointer',fontFamily:'var(--sans)',fontSize:13.5,fontWeight:on?700:600,
+                background:on?'#f7f2eb':'transparent',color:on?'#1a1208':'#cdbb9c',boxShadow:on?'0 1px 2px rgba(0,0,0,.25)':'none',
+              }}>{lbl}</button>
+            );
+          })}
         </div>
         </>}
       </div>

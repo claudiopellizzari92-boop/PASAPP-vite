@@ -1,4 +1,5 @@
 // src/pantallas/InvoicesScreen.jsx — Porta al Sole (separado de App.jsx el 2026-11-30, sin cambios de funcionamiento)
+// 2026-12-01 (etapa 4): diseño nuevo (encabezado oscuro, filtros en pastillas, tarjetas y botones más grandes). Mismo funcionamiento.
 import React, { useState, useEffect, useCallback, createContext, useContext } from 'react';
 import { aNumero, compressImage, soloDecimal, useAuth } from '../nucleo.jsx';
 
@@ -342,7 +343,7 @@ function InvoicesScreen() {
       </div>
 
       <div className="page">
-        <div style={{padding:'12px 13px 84px',display:'flex',flexDirection:'column',gap:14}}>
+        <div style={{padding:'14px 14px 96px',display:'flex',flexDirection:'column',gap:14}}>
 
           {list===false&&(
             <div style={{background:'rgba(201,150,58,.06)',border:'1px dashed rgba(201,150,58,.3)',borderRadius:10,padding:'12px 14px',fontSize:11,color:'var(--muted)',lineHeight:1.5}}>
@@ -352,29 +353,29 @@ function InvoicesScreen() {
 
           {/* ── Carga ── */}
           {list!==false&&(
-            <div style={{background:'var(--surface)',border:'1px solid var(--border)',borderRadius:12,padding:'14px'}}>
+            <div style={{background:'var(--surface)',border:'1px solid var(--border)',borderRadius:16,padding:'14px'}}>
               {!photo?(
                 <>
                   <div style={{display:'flex',gap:9}}>
                     {/* capture="environment" abre la cámara trasera directamente */}
                     <label style={{flex:1,display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',gap:7,
-                      padding:'22px 10px',borderRadius:12,border:'2px dashed var(--gold)',cursor:'pointer',background:'rgba(201,150,58,.06)'}}>
+                      padding:'20px 10px',borderRadius:14,border:'none',cursor:'pointer',background:'var(--gold)'}}>
                       <span style={{fontSize:30,lineHeight:1}}>📷</span>
-                      <span style={{fontSize:13,fontWeight:800,color:'var(--gold)',textAlign:'center'}}>Tomar foto</span>
+                      <span style={{fontSize:14,fontWeight:700,color:'#1a1208',textAlign:'center'}}>Tomar foto</span>
                       <input type="file" accept="image/*" capture="environment" style={{display:'none'}}
                         onChange={e=>{ tomarFoto(e.target.files[0]); e.target.value=''; }}/>
                     </label>
 
                     {/* Sin capture: abre la galería o el explorador de archivos */}
                     <label style={{flex:1,display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',gap:7,
-                      padding:'22px 10px',borderRadius:12,border:'2px dashed var(--border)',cursor:'pointer',background:'var(--bg)'}}>
+                      padding:'20px 10px',borderRadius:14,border:'1.5px solid var(--border)',cursor:'pointer',background:'var(--bg)'}}>
                       <span style={{fontSize:30,lineHeight:1}}>📎</span>
-                      <span style={{fontSize:13,fontWeight:800,color:'var(--muted)',textAlign:'center'}}>PDF o imagen</span>
+                      <span style={{fontSize:14,fontWeight:700,color:'var(--text)',textAlign:'center'}}>PDF o imagen</span>
                       <input type="file" accept="image/*,application/pdf,.pdf" style={{display:'none'}}
                         onChange={e=>{ tomarFoto(e.target.files[0]); e.target.value=''; }}/>
                     </label>
                   </div>
-                  <div style={{fontSize:10,color:'var(--muted)',textAlign:'center',marginTop:9,lineHeight:1.5}}>
+                  <div style={{fontSize:12,color:'var(--muted)',textAlign:'center',marginTop:10,lineHeight:1.5}}>
                     La mayoría de las facturas llegan en PDF: usá «PDF o imagen». La cámara es para los recibos de papel.
                   </div>
                   {err&&(
@@ -501,17 +502,18 @@ function InvoicesScreen() {
               return (
                 <div>
                   {/* Filtro por destino */}
-                  <div style={{display:'flex',gap:6,marginBottom:12}}>
+                  <div className="hide-scroll" style={{display:'flex',gap:8,marginBottom:14,overflowX:'auto'}}>
                     {[{id:'all',label:'Todas',color:'var(--gold)'},...DESTINOS].map(f=>{
                       const on = filtro===f.id;
                       const n = f.id==='all' ? list.length : list.filter(x=>x.destino===f.id).length;
                       return (
                         <button key={f.id} onClick={()=>setFiltro(f.id)}
-                          style={{flex:1,padding:'7px 6px',borderRadius:8,cursor:'pointer',fontSize:11,fontWeight:800,
-                            border:`1.5px solid ${on?f.color:'var(--border)'}`,
-                            background:on?`${f.color}1a`:'transparent',
-                            color:on?f.color:'var(--muted)'}}>
-                          {f.label} <span style={{fontWeight:400,opacity:.7}}>{n}</span>
+                          aria-pressed={on}
+                          style={{height:36,padding:'0 14px',borderRadius:18,cursor:'pointer',fontSize:13,fontWeight:on?700:600,whiteSpace:'nowrap',flexShrink:0,fontFamily:'var(--sans)',
+                            border:on?'1.5px solid transparent':'1.5px solid var(--border)',
+                            background:on?'#1f170c':'var(--surface)',
+                            color:on?'#f6f1e9':'var(--text)'}}>
+                          {f.label} <span style={{fontWeight:500,opacity:.7}}>· {n}</span>
                         </button>
                       );
                     })}
@@ -564,8 +566,8 @@ function InvoicesScreen() {
                               <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(260px,1fr))',gap:8}}>
                                 {grupo.map(inv=>(
                                   <div key={inv.id} style={{display:'flex',gap:10,alignItems:'flex-start',background:'var(--surface)',
-                                    border:'1px solid var(--border)',borderLeft:`3px solid ${destColor(inv.destino)}`,
-                                    borderRadius:12,padding:'9px 11px',
+                                    border:'1px solid var(--border)',borderLeft:`4px solid ${destColor(inv.destino)}`,
+                                    borderRadius:16,padding:'11px 12px',
                                     ...(sel[inv.id]?{background:'var(--gold-dim)',borderColor:'var(--gold)'}:{})}}>
                                     {dk!=='sin'&&(
                                       <button onClick={e=>{e.stopPropagation();setSel(prev=>{ const n={...prev}; if(n[inv.id]) delete n[inv.id]; else n[inv.id]=true; return n; });}}
@@ -592,11 +594,11 @@ function InvoicesScreen() {
                                     </div>
                                     <div style={{flex:1,minWidth:0,cursor:'pointer'}}
                                       onClick={()=>setEditInv({...inv})} title="Tocar para editar">
-                                      <div style={{fontSize:12,fontWeight:700,color:'var(--text)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>
+                                      <div style={{fontSize:14,fontWeight:700,color:'var(--text)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>
                                         {inv.vendor||'(sin proveedor)'} <span style={{fontSize:10,color:'var(--muted)',fontWeight:400}}>✎</span>
                                       </div>
                                       {inv.amountAwg!=null&&(
-                                        <div style={{fontSize:12,fontWeight:800,color:'var(--gold)',marginTop:1}}>
+                                        <div style={{fontSize:13.5,fontWeight:800,color:'var(--gold)',marginTop:2}}>
                                           {fmtAwg(inv.amountAwg)} <span style={{fontSize:9,fontWeight:400,color:'var(--muted)'}}>· {fmtUsd(inv.amountAwg)}</span>
                                         </div>
                                       )}

@@ -1,4 +1,5 @@
 // src/pantallas/FindingsScreen.jsx — Porta al Sole (separado de App.jsx el 2026-11-30, sin cambios de funcionamiento)
+// 2026-12-01 (etapa 4): diseño nuevo (encabezado oscuro, filtros en pastillas, tarjetas y botones más grandes). Mismo funcionamiento.
 import React, { useState, useEffect, useCallback, createContext, useContext } from 'react';
 import { D, Ic, UNIT_IDS, compressImage, uname, unameV, useAuth } from '../nucleo.jsx';
 
@@ -337,15 +338,29 @@ ${bloques}
 
   return (
     <div style={{display:'flex',flexDirection:'column',height:'100%',overflow:'hidden'}}>
-      <div className="header">
-        <div className="header-title">Bocobay</div>
-        <div style={{fontSize:11,color:'rgba(255,255,255,.32)'}}>
-          {Array.isArray(list)?`${abiertos.length} abierto${abiertos.length!==1?'s':''}`:''}
+      <div style={{background:'#1a1208',padding:'18px 14px 14px',display:'flex',flexDirection:'column',gap:12,flexShrink:0}}>
+        <div style={{display:'flex',alignItems:'flex-end',justifyContent:'space-between',gap:8}}>
+          <div style={{fontFamily:'var(--serif)',fontSize:28,fontWeight:700,color:'#f7f2eb',lineHeight:1}}>Bocobay</div>
+          <span style={{fontSize:12.5,color:'#cdbb9c'}}>{Array.isArray(list)?`${abiertos.length} abierto${abiertos.length!==1?'s':''}`:''}</span>
         </div>
+        {Array.isArray(list)&&(
+          <div style={{display:'grid',gridTemplateColumns:'repeat(3,minmax(0,1fr))',gap:8}}>
+            {[
+              {n:graves.length, l:'Graves', c:'#ff8a7a'},
+              {n:abiertos.filter(h=>h.status==='pendiente').length, l:'Sin reclamar', c:'#f0c56b'},
+              {n:abiertos.filter(h=>h.status==='reclamado').length, l:'Reclamados', c:'#9ed8b4'},
+            ].map((k,i)=>(
+              <div key={i} style={{background:'#2d2316',borderRadius:12,padding:'8px 10px',display:'flex',flexDirection:'column',minWidth:0}}>
+                <span style={{fontSize:19,fontWeight:700,color:k.c,lineHeight:1.2}}>{k.n}</span>
+                <span style={{fontSize:11,color:'#cdbb9c',whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{k.l}</span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="page">
-        <div style={{padding:'12px 13px 90px',display:'flex',flexDirection:'column',gap:13}}>
+        <div style={{padding:'14px 14px 100px',display:'flex',flexDirection:'column',gap:13}}>
 
           {list===false&&(
             <div style={{background:'rgba(201,150,58,.06)',border:'1px dashed rgba(201,150,58,.3)',borderRadius:10,padding:'12px 14px',fontSize:11,color:'var(--muted)',lineHeight:1.5}}>
@@ -355,50 +370,38 @@ ${bloques}
 
           {Array.isArray(list)&&(
             <>
-              {/* Resumen + reporte */}
-              <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:7}}>
-                {[
-                  {n:graves.length, l:'Graves', c:'var(--urgent)'},
-                  {n:abiertos.filter(h=>h.status==='pendiente').length, l:'Sin reclamar', c:'var(--urgent)'},
-                  {n:abiertos.filter(h=>h.status==='reclamado').length, l:'Reclamados', c:'var(--gold)'},
-                ].map((k,i)=>(
-                  <div key={i} style={{background:'var(--surface)',border:'1px solid var(--border)',borderRadius:10,padding:'9px 6px',textAlign:'center'}}>
-                    <div style={{fontSize:18,fontWeight:800,fontFamily:'var(--serif)',color:k.c,lineHeight:1}}>{k.n}</div>
-                    <div style={{fontSize:8,color:'var(--muted)',textTransform:'uppercase',letterSpacing:.4,marginTop:4,fontWeight:700}}>{k.l}</div>
-                  </div>
-                ))}
-              </div>
+              {/* Reporte (las cifras ahora están en el encabezado) */}
 
               {isAdmin&&(
                 <div style={{display:'flex',gap:7}}>
                   <button onClick={()=>generarReporte(true)} disabled={repBusy}
-                    style={{flex:2,background:'var(--gold)',color:'#1a1208',border:'none',borderRadius:10,
-                      padding:'11px',fontSize:12.5,fontWeight:800,cursor:repBusy?'default':'pointer'}}>
+                    style={{flex:2,background:'var(--gold)',color:'#1a1208',border:'none',borderRadius:12,
+                      minHeight:44,padding:'10px',fontSize:14,fontWeight:700,cursor:repBusy?'default':'pointer'}}>
                     {repBusy?'Preparando...':'📄 Reporte para la reunión'}
                   </button>
                   <button onClick={()=>generarReporte(false)} disabled={repBusy}
-                    style={{flex:1,background:'var(--surface)',color:'var(--muted)',border:'1px solid var(--border)',
-                      borderRadius:10,padding:'11px',fontSize:11,fontWeight:700,cursor:repBusy?'default':'pointer'}}>
+                    style={{flex:1,background:'var(--surface)',color:'var(--text)',border:'1.5px solid var(--border)',
+                      borderRadius:12,minHeight:44,padding:'10px',fontSize:13,fontWeight:600,cursor:repBusy?'default':'pointer'}}>
                     Incluir resueltos
                   </button>
                 </div>
               )}
 
               {/* Filtros */}
-              <div style={{display:'flex',gap:5,flexWrap:'wrap',alignItems:'center'}}>
+              <div className="hide-scroll" style={{display:'flex',gap:8,overflowX:'auto',alignItems:'center',margin:'0 -2px',padding:'0 2px'}}>
                 {[['abiertos','Abiertos'],['pendiente','Sin reclamar'],['reclamado','Reclamados'],['resuelto','Resueltos'],['todos','Todos']].map(([id,lbl])=>{
                   const on = filtro===id;
                   return (
-                    <button key={id} onClick={()=>setFiltro(id)}
-                      style={{padding:'5px 11px',borderRadius:8,fontSize:11,fontWeight:700,cursor:'pointer',
-                        border:`1.5px solid ${on?'var(--gold)':'var(--border)'}`,
-                        background:on?'rgba(201,150,58,.14)':'transparent',
-                        color:on?'var(--gold)':'var(--muted)'}}>{lbl}</button>
+                    <button key={id} onClick={()=>setFiltro(id)} aria-pressed={on}
+                      style={{height:36,padding:'0 14px',borderRadius:18,fontSize:13,fontWeight:on?700:600,cursor:'pointer',whiteSpace:'nowrap',flexShrink:0,fontFamily:'var(--sans)',
+                        border:on?'1.5px solid transparent':'1.5px solid var(--border)',
+                        background:on?'#1f170c':'var(--surface)',
+                        color:on?'#f6f1e9':'var(--text)'}}>{lbl}</button>
                   );
                 })}
-                <select value={unidadF} onChange={e=>setUnidadF(e.target.value)}
-                  style={{marginLeft:'auto',background:'var(--surface)',border:'1px solid var(--border)',
-                    borderRadius:8,padding:'5px 8px',fontSize:11,color:'var(--muted)',outline:'none'}}>
+                <select value={unidadF} onChange={e=>setUnidadF(e.target.value)} aria-label="Filtrar por unidad"
+                  style={{flexShrink:0,height:36,background:'var(--surface)',border:`1.5px solid ${unidadF!=='all'?'var(--gold)':'var(--border)'}`,
+                    borderRadius:18,padding:'0 10px',fontSize:13,fontWeight:600,fontFamily:'var(--sans)',color:unidadF!=='all'?'var(--gold)':'var(--text)',outline:'none'}}>
                   <option value="all">Todas las unidades</option>
                   {UNIT_IDS.map(id=><option key={id} value={id}>{unameV(id)}</option>)}
                 </select>
@@ -445,11 +448,19 @@ ${bloques}
 
       {list!==false&&(
         <>
-          <button className="fab" style={{right:'auto',left:16,paddingLeft:14,paddingRight:14}}
+      <style>{`
+        .fab-foto{right:auto !important;left:max(16px, calc(50% - 215px + 16px))}
+        .con-lateral .fab-foto{left:calc(50% - 284px)}
+        @media (min-width:1400px){ .con-lateral .fab-foto{left:calc(50% - 314px)} }
+        .fab-nueva{right:max(82px, calc(50% - 215px + 82px))}
+        @media (min-width:900px){ .fab-nueva{right:calc(50% - 328px)} .con-lateral .fab-nueva{right:calc(50% - 438px)} }
+        @media (min-width:1400px){ .fab-nueva{right:calc(50% - 358px)} .con-lateral .fab-nueva{right:calc(50% - 468px)} }
+      `}</style>
+          <button className="fab fab-foto" style={{paddingLeft:14,paddingRight:14}}
             onClick={()=>nuevo('servicio')} title="Problema de servicio">
             🛎️ Servicio
           </button>
-          <button className="fab" onClick={()=>nuevo('unidad')}>
+          <button className="fab fab-nueva" onClick={()=>nuevo('unidad')}>
             <Ic d={D.plus} sz={16}/> En unidad
           </button>
         </>

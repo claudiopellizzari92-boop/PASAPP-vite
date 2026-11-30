@@ -1,4 +1,5 @@
 // src/pantallas/UsersScreen.jsx — Porta al Sole (separado de App.jsx el 2026-11-30, sin cambios de funcionamiento)
+// 2026-12-01 (etapa 4): diseño nuevo (encabezado oscuro, filtros en pastillas, tarjetas y botones más grandes). Mismo funcionamiento.
 import React, { useState, useEffect, useCallback, createContext, useContext } from 'react';
 import { D, Ic, useAuth } from '../nucleo.jsx';
 
@@ -29,24 +30,32 @@ function UsersScreen() {
       </div>
       <div className="page">
         {loading?<div className="spinner"/>:(
-          <div className="sec-pad" style={{paddingBottom:84}}>
+          <div className="sec-pad" style={{paddingBottom:100}}>
             {users.map(u=>(
               <div key={u.id} className="uucard">
                 <div className="uuav">{u.displayName[0].toUpperCase()}</div>
                 <div style={{flex:1}}>
-                  <div style={{fontSize:14,fontWeight:700}}>{u.displayName}</div>
-                  <div style={{fontSize:11,color:'var(--muted)'}}>@{u.username}</div>
+                  <div style={{fontSize:15.5,fontWeight:700,color:'var(--text)'}}>{u.displayName}</div>
+                  <div style={{fontSize:12.5,color:'var(--muted)'}}>@{u.username}{u.username==='admin'?' · Administrador':''}</div>
                 </div>
                 <div style={{display:'flex',gap:6}}>
-                  <button className="ibtn" onClick={()=>setEditU(u)}><Ic d={D.edit} sz={13}/></button>
-                  {u.username!==user.username&&<button className="ibtn danger" onClick={()=>del(u)}><Ic d={D.trash} sz={13}/></button>}
+                  <button className="ibtn" aria-label={`Editar ${u.displayName}`} title="Editar" onClick={()=>setEditU(u)}><Ic d={D.edit} sz={16}/></button>
+                  {u.username!==user.username&&<button className="ibtn danger" aria-label={`Eliminar ${u.displayName}`} title="Eliminar" onClick={()=>del(u)}><Ic d={D.trash} sz={16}/></button>}
                 </div>
               </div>
             ))}
           </div>
         )}
       </div>
-      <button className="fab" onClick={()=>setShowAdd(true)}><Ic d={D.uplus} sz={16}/> Agregar</button>
+      <style>{`
+        .fab-foto{right:auto !important;left:max(16px, calc(50% - 215px + 16px))}
+        .con-lateral .fab-foto{left:calc(50% - 284px)}
+        @media (min-width:1400px){ .con-lateral .fab-foto{left:calc(50% - 314px)} }
+        .fab-nueva{right:max(82px, calc(50% - 215px + 82px))}
+        @media (min-width:900px){ .fab-nueva{right:calc(50% - 328px)} .con-lateral .fab-nueva{right:calc(50% - 438px)} }
+        @media (min-width:1400px){ .fab-nueva{right:calc(50% - 358px)} .con-lateral .fab-nueva{right:calc(50% - 468px)} }
+      `}</style>
+      <button className="fab fab-nueva" onClick={()=>setShowAdd(true)}><Ic d={D.uplus} sz={16}/> Agregar</button>
       {showAdd&&<UserModal onClose={()=>setShowAdd(false)} onSaved={()=>{setShowAdd(false);load();}}/>}
       {editU&&<UserModal user={editU} onClose={()=>setEditU(null)} onSaved={()=>{setEditU(null);load();}}/>}
     </div>
