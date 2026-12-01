@@ -7,6 +7,18 @@
 
 export const NOVEDADES = [
   {
+    id: 17,
+    fecha: '2026-12-01',
+    para: 'todos',
+    titulo: 'Revisión entre huéspedes',
+    puntos: [
+      'En el Inicio aparece «Revisión entre huéspedes · hoy» con las casas que tienen salida, entrada o cambio de huésped.',
+      'Toca «Revisar» y marca cada punto con ✓ (bien) o ✗ (falla): A/C, agua, fugas, luces, electrodomésticos, puerta…',
+      'Si algo falla, escribe qué pasa: la app crea sola la tarea de reparación (y la marca urgente si lo indicas).',
+      'Al terminar, la verificación del día queda completada con el resultado escrito.',
+    ],
+  },
+  {
     id: 16,
     fecha: '2026-12-01',
     para: 'todos',

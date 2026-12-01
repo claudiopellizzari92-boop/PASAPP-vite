@@ -1,10 +1,12 @@
 // src/pantallas/DashboardScreen.jsx — Porta al Sole
+// 2026-12-01: tarjeta «Revisión entre huéspedes · hoy» (lista con ✓/✗; las fallas crean tareas)
 // 2026-12-01: tarjeta «PIN del mes» (cambio mensual del PIN de cada casa)
 // 2026-12-01: nuevo encabezado + tarjetas «Resumen del día» y «Por aprobar» dentro del Inicio
 // 2026-11-30: separado de App.jsx
 import React, { useState, useEffect, useCallback, createContext, useContext } from 'react';
 import { D, Ic, SPECIAL, UNIT_IDS, uname, useAuth, vendidaHoy } from '../nucleo.jsx';
 import { TarjetaPines } from '../CambioPin.jsx';
+import { TarjetaRevisiones } from '../RevisionCasa.jsx';
 
 // Notificación compatible con Android y escritorio.
 // En Android, `new Notification()` está prohibido (crashea la app);
@@ -243,6 +245,9 @@ function DashboardScreen({ onNavigate }) {
           </div>
         )}
 
+        {/* ── REVISIÓN ENTRE HUÉSPEDES DE HOY ── */}
+        <TarjetaRevisiones/>
+
         {/* ── CAMBIO MENSUAL DEL PIN (Claudio y Ricardo) ── */}
         <TarjetaPines/>
 
@@ -290,7 +295,8 @@ function DashboardScreen({ onNavigate }) {
 
           const titleFor = ev => `Verificación ${ev.tipo} · ${uname(ev.unitId)}`;
           const yaExiste = ev => tasks.some(t=>t.title===titleFor(ev) && String(t.dueDate||'').slice(0,10)===iso(ev.date));
-          const pendientes = eventos.filter(ev=>!yaExiste(ev));
+          // Las de hoy se hacen desde la tarjeta «Revisión entre huéspedes»
+          const pendientes = eventos.filter(ev=>!yaExiste(ev) && iso(ev.date)!==iso(now));
           if (pendientes.length===0) return null; // todas creadas → la sección desaparece
 
           const CHECK_ENTRADA = 'Verificar que el equipo de limpieza dejó la unidad lista para el huésped:\n☐ Limpieza general (pisos, superficies, cocina)\n☐ Baños impecables\n☐ Sábanas y toallas completas y limpias\n☐ A/C funcionando\n☐ Agua caliente\n☐ Electrodomésticos operativos\n☐ Inventario completo (controles, secador, utensilios)\n☐ Sin daños visibles ni olores\n\nSi algo falla: foto + reportar a la compañía de rentas.';
