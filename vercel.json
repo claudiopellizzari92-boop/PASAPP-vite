@@ -1,6 +1,10 @@
 {
   "rewrites": [
     {
+      "source": "/api/(.*)",
+      "destination": "/api/servidor?__ruta=$1"
+    },
+    {
       "source": "/((?!api/|assets/|sw\\.js|manifest\\.json|.*\\.png|.*\\.ico|.*\\.svg).*)",
       "destination": "/index.html"
     }
@@ -36,6 +40,9 @@
     }
   ],
   "functions": {
+    "api/servidor.js": {
+      "maxDuration": 30
+    },
     "api/[...ruta].js": {
       "maxDuration": 30
     }
