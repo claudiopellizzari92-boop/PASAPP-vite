@@ -7,6 +7,18 @@
 
 export const NOVEDADES = [
   {
+    id: 21,
+    fecha: '2026-12-01',
+    para: 'todos',
+    titulo: 'Inicio más claro',
+    puntos: [
+      'Arriba sale «Hoy»: una fila por casa con todo lo de hoy (revisiones entre huéspedes y tareas urgentes o vencidas), sin repetir.',
+      'Ricardo toca «Revisar» en cada casa; al terminar, la casa queda como «✓ Revisada».',
+      'El Resumen del día ahora es corto; «Ver completo» lo abre entero.',
+      'Próximos días en una línea por día, y Actividad reciente y Tareas por casa quedan plegadas: tócalas para abrirlas.',
+    ],
+  },
+  {
     id: 20,
     fecha: '2026-12-01',
     para: 'todos',

@@ -1,4 +1,4 @@
-// src/CambioPin.jsx — Porta al Sole · 2026-12-01 (v1.2)
+// src/CambioPin.jsx — Porta al Sole · 2026-12-01 (v1.3)
 // Cambio mensual del PIN de la puerta de cada casa (lo ven Claudio y Ricardo).
 //   <TarjetaPines/>       tarjeta del Inicio: qué casas faltan, qué día conviene cambiar cada una y el PIN nuevo
 //   <AvisoPinUnidad uid/> aviso dentro de la ficha de la unidad
@@ -9,6 +9,7 @@
 // El día sugerido es el primero en que la casa no tiene un huésped durmiendo (un día de
 // salida o de llegada sirve: se cambia entre huéspedes).
 // v1.1: sin correo automático; el aviso a Bocobay es por WhatsApp.
+// v1.3: en el Inicio de Claudio la tarjeta sale corta (sin códigos ni WhatsApp: eso lo hace Ricardo); «Ver detalle» la abre.
 // v1.2: un solo WhatsApp con todas las casas cambiadas que falta avisar (no uno por casa).
 import React, { useState, useEffect, useCallback } from 'react';
 import { uname, useAuth } from './nucleo.jsx';
@@ -113,12 +114,13 @@ function Aviso({ msg, onClose }) {
   );
 }
 
-export function TarjetaPines() {
+export function TarjetaPines({ compacto = false }) {
   const { reservations } = useAuth();
   const { puede, datos, accion, nombre } = usePines();
   const [busy, setBusy] = useState(null);
   const [msg, setMsg] = useState(null);
   const [verTodo, setVerTodo] = useState(false);
+  const [detalle, setDetalle] = useState(false);
   if (!puede || !datos || !Array.isArray(datos.pines) || !datos.pines.length) return null;
 
   const pend = datos.pines.filter(p => !p.confirmado).map(p => ({ ...p, dia: diaSugerido(p.unitId, reservations) }))
@@ -128,6 +130,29 @@ export function TarjetaPines() {
   if (!pend.length && !porAvisar.length) return null;   // todo listo este mes
 
   const deHoy = pend.filter(p => p.dia.hoy), luego = pend.filter(p => !p.dia.hoy);
+
+  // Versión corta (Inicio de Claudio): cuánto va y qué falta, en una línea
+  if (compacto && !detalle) {
+    const partes = [];
+    if (porAvisar.length) partes.push(`${porAvisar.length} por avisar a Bocobay (lo envía Ricardo)`);
+    if (deHoy.length) partes.push(`${deHoy.length} para cambiar hoy`);
+    else if (pend.length) partes.push(`Próximo cambio: ${uname(pend[0].unitId)}, ${pend[0].dia.fecha ? fCorta(pend[0].dia.fecha) : '—'}`);
+    return (
+      <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 16, padding: '12px 15px', marginBottom: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
+          <div style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: 1, textTransform: 'uppercase', color: 'var(--gold)' }}>🔑 PIN de {datos.nombreMes}</div>
+          <div style={{ fontSize: 12, color: 'var(--muted)' }}>{listos.length} de {datos.pines.length} cambiados</div>
+        </div>
+        <div style={{ height: 6, borderRadius: 3, background: 'var(--border)', overflow: 'hidden' }}>
+          <div style={{ height: '100%', width: `${listos.length / datos.pines.length * 100}%`, background: 'var(--done)', borderRadius: 3 }} />
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ flex: 1, fontSize: 13, color: 'var(--text)', lineHeight: 1.4 }}>{partes.join(' · ')}</div>
+          <button onClick={() => setDetalle(true)} style={{ background: 'none', border: 'none', color: 'var(--gold)', fontSize: 12.5, fontWeight: 700, cursor: 'pointer', padding: '6px 0', flexShrink: 0, fontFamily: 'var(--sans)' }}>Ver detalle ›</button>
+        </div>
+      </div>
+    );
+  }
   const fila = p => (
     <div key={p.unitId} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 0', borderTop: '1px solid var(--border)' }}>
       <div style={{ flex: 1, minWidth: 0 }}>

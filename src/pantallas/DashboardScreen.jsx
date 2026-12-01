@@ -1,4 +1,7 @@
 // src/pantallas/DashboardScreen.jsx — Porta al Sole
+// 2026-12-01: Inicio más simple: bloque «Hoy» con una fila por casa (sin repetir la misma tarea en
+//   varias secciones), Resumen del día corto, PIN corto para Claudio, «Próximos días» en una línea
+//   por día, y Actividad / Tareas por casa plegadas. Se quitó «Verificaciones próximas».
 // 2026-12-01: tarjeta «Avisos en este celular» para activar las notificaciones
 // 2026-12-01: tarjeta «Revisión entre huéspedes · hoy» (lista con ✓/✗; las fallas crean tareas)
 // 2026-12-01: tarjeta «PIN del mes» (cambio mensual del PIN de cada casa)
@@ -7,7 +10,7 @@
 import React, { useState, useEffect, useCallback, createContext, useContext } from 'react';
 import { D, Ic, SPECIAL, UNIT_IDS, uname, useAuth, vendidaHoy } from '../nucleo.jsx';
 import { TarjetaPines } from '../CambioPin.jsx';
-import { TarjetaRevisiones } from '../RevisionCasa.jsx';
+import { TarjetaHoy } from '../InicioHoy.jsx';
 import { ActivarAvisos } from '../ActivarAvisos.jsx';
 
 // Notificación compatible con Android y escritorio.
@@ -58,8 +61,6 @@ function DashboardScreen({ onNavigate }) {
   const fechaHoy = (f => f.charAt(0).toUpperCase() + f.slice(1))(new Date().toLocaleDateString('es', { weekday:'long', day:'numeric', month:'long' }));
   const tasks = allTasks || [];
   const now = new Date();
-  const [verifBusy, setVerifBusy] = useState('');
-  const [verifOpenDay, setVerifOpenDay] = useState({});
 
   // ── Occupancy calculations ────────────────────────────────────
   const rentableUnits = UNIT_IDS.filter(id=>id!==100&&id!==101&&!vendidaHoy(id)); // sin Recepcion/Areas Comunes ni unidades vendidas
@@ -193,8 +194,68 @@ function DashboardScreen({ onNavigate }) {
   })).filter(u=>u.count>0).sort((a,b)=>b.count-a.count).slice(0,5);
   const maxCount = unitCounts[0]?.count || 1;
 
+  const esAdmin = user?.username === 'admin';
+
+  // Próximos días (mañana en adelante, hasta 7 días): una línea por día con quién entra y sale
+  const lista = us => us.length > 3 ? `${us.length} casas` : us.map(u => uname(u)).join(', ').replace(/, ([^,]*)$/, ' y $1');
+  const proximos = (() => {
+    const out = [];
+    for (let i = 1; i <= 7; i++) {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
+      const k = d.toDateString();
+      const entran = [...new Set(reservations.filter(r => r.checkIn.toDateString() === k).map(r => r.unitId))].sort((a, b) => a - b);
+      const salen  = [...new Set(reservations.filter(r => r.checkOut.toDateString() === k).map(r => r.unitId))].sort((a, b) => a - b);
+      if (!entran.length && !salen.length) continue;
+      const etq = i === 1 ? 'Mañana' : (f => f.charAt(0).toUpperCase() + f.slice(1))(d.toLocaleDateString('es', { weekday: 'short', day: 'numeric' }).replace('.', ''));
+      const partes = [entran.length && `Entran ${lista(entran)}`, salen.length && `Salen ${lista(salen)}`].filter(Boolean);
+      out.push({ etq, txt: partes.join(' · ') });
+    }
+    return out.slice(0, 5);
+  })();
+
+  const [plegado, setPlegado] = useState({ actividad: true, porCasa: true });
+  const alternar = k => setPlegado(p => ({ ...p, [k]: !p[k] }));
+  const tarjeta = { background:'var(--surface)', border:'1px solid var(--border)', borderRadius:16, padding:'13px 16px', marginBottom:12, flexShrink:0 };
+  const tituloT = { fontSize:10.5, fontWeight:800, letterSpacing:1.2, textTransform:'uppercase', color:'var(--gold)' };
+
+  // Resumen del día corto (sale en la columna derecha en la computadora y debajo de «Hoy» en el teléfono)
+  const resumen = resumenHoy?.texto ? (
+    <div style={{...tarjeta, display:'flex', flexDirection:'column', gap:6}}>
+      <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8}}>
+        <div style={tituloT}>☀️ Resumen del día{resumenHoy.esDeHoy?'':' (de ayer)'}</div>
+        <button onClick={abrirResumen} style={{background:'none',border:'none',color:'var(--gold)',fontSize:12.5,fontWeight:700,cursor:'pointer',padding:'4px 0',fontFamily:'var(--sans)'}}>Ver completo ›</button>
+      </div>
+      {lineasResumen.map((l,i)=>(
+        <div key={i} style={{fontSize:13.5,lineHeight:1.4,color:'var(--text)',display:'-webkit-box',WebkitLineClamp:2,WebkitBoxOrient:'vertical',overflow:'hidden'}}>{l}</div>
+      ))}
+    </div>
+  ) : null;
+
+  // Pie de la tarjeta «Hoy»: medición de agua pendiente
+  const pieHoy = aguaPendiente ? (
+    <button onClick={()=>onNavigate('records')} style={{display:'flex',alignItems:'center',gap:8,width:'100%',textAlign:'left',background:'rgba(36,113,163,.08)',border:'none',borderRadius:10,padding:'9px 11px',marginTop:8,cursor:'pointer',fontFamily:'var(--sans)'}}>
+      <span>💧</span>
+      <span style={{flex:1,fontSize:13,color:'var(--text)'}}>Falta medir el agua en {aguaMissing.length} casa{aguaMissing.length!==1?'s':''}: {aguaMissing.slice(0,4).map(uname).join(', ')}{aguaMissing.length>4?'…':''}</span>
+      <span style={{color:'var(--muted)'}}>›</span>
+    </button>
+  ) : null;
+
+  const Plegable = ({ k, titulo, resumen: res, children }) => (
+    <div style={{...tarjeta, padding:0, overflow:'hidden'}}>
+      <button onClick={()=>alternar(k)} aria-expanded={!plegado[k]} style={{display:'flex',alignItems:'center',justifyContent:'space-between',width:'100%',background:'none',border:'none',padding:'13px 16px',cursor:'pointer',fontFamily:'var(--sans)'}}>
+        <span style={{fontSize:14,fontWeight:700,color:'var(--text)'}}>{titulo}</span>
+        <span style={{fontSize:12.5,color:'var(--muted)'}}>{res} {plegado[k]?'›':'⌄'}</span>
+      </button>
+      {!plegado[k] && <div style={{padding:'0 16px 12px'}}>{children}</div>}
+    </div>
+  );
+
+  const hoyIso = new Date().toISOString().slice(0,10);
+  const actividadHoy = recentActivity.filter(h=>String(h.date).slice(0,10)===hoyIso).length;
+
   return (
     <div className="dash">
+      <style>{`.dash .dash-body,.dash .dash-col{gap:0 !important}.solo-movil{display:block}.solo-pc{display:none}@media(min-width:900px){.solo-movil{display:none}.solo-pc{display:block}}`}</style>
       {/* HEADER */}
       <div className="dash-hd" style={{paddingBottom:16}}>
         <div className="dash-greeting" style={{textTransform:'none'}}>{fechaHoy}</div>
@@ -219,21 +280,6 @@ function DashboardScreen({ onNavigate }) {
         <div className="dash-cols">
         <div className="dash-col">
 
-        {/* ── RESUMEN DEL DÍA ── */}
-        {resumenHoy?.texto && (
-          <div style={{background:'var(--surface)',border:'1px solid rgba(201,150,58,.35)',borderRadius:16,padding:'13px 15px',marginBottom:12,display:'flex',flexDirection:'column',gap:7}}>
-            <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8}}>
-              <div style={{fontSize:14,fontWeight:700,color:'var(--text)'}}>☀️ Resumen del día{resumenHoy.esDeHoy?'':' (de ayer)'}</div>
-              <button onClick={abrirResumen} style={{background:'none',border:'none',color:'var(--gold)',fontSize:12.5,fontWeight:700,cursor:'pointer',padding:'6px 0',minHeight:32}}>Ver completo</button>
-            </div>
-            {lineasResumen.length>0 && (
-              <ul style={{margin:0,paddingLeft:17,display:'flex',flexDirection:'column',gap:3,fontSize:13,lineHeight:1.45,color:'var(--text)'}}>
-                {lineasResumen.map((l,i)=><li key={i}>{l}</li>)}
-              </ul>
-            )}
-          </div>
-        )}
-
         {/* ── POR APROBAR (propuestas del agente) ── */}
         {porAprobar.length>0 && (
           <div style={{background:'var(--surface)',border:'1.5px solid var(--gold)',borderRadius:16,padding:'12px 15px',marginBottom:12,display:'flex',alignItems:'center',gap:12}}>
@@ -250,333 +296,83 @@ function DashboardScreen({ onNavigate }) {
         {/* ── ACTIVAR AVISOS EN ESTE CELULAR (solo si faltan) ── */}
         <ActivarAvisos/>
 
-        {/* ── REVISIÓN ENTRE HUÉSPEDES DE HOY ── */}
-        <TarjetaRevisiones/>
+        {/* ── HOY: una fila por casa ── */}
+        <TarjetaHoy onNavigate={onNavigate} pie={pieHoy}/>
 
-        {/* ── CAMBIO MENSUAL DEL PIN (Claudio y Ricardo) ── */}
-        <TarjetaPines/>
+        {/* ── RESUMEN DEL DÍA (teléfono) ── */}
+        {resumen && <div className="solo-movil">{resumen}</div>}
 
-        {/* ── MEDICIÓN SEMANAL DE AGUA PENDIENTE ── */}
-        {aguaPendiente && (
-          <div onClick={()=>onNavigate('records')} style={{
-            display:'flex', alignItems:'center', gap:11, cursor:'pointer',
-            background:'rgba(36,113,163,.10)', border:'1px solid rgba(36,113,163,.30)',
-            borderRadius:'var(--radius)', padding:'11px 13px', marginBottom:12,
-          }}>
-            <span style={{fontSize:20,flexShrink:0}}>💧</span>
-            <div style={{flex:1,minWidth:0}}>
-              <div style={{fontSize:12.5,fontWeight:700,color:'#5aa7d6'}}>
-                Medición semanal de agua pendiente
-              </div>
-              <div style={{fontSize:11,color:'var(--muted)',marginTop:1,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>
-                Falta{aguaMissing.length!==1?'n':''} {aguaMissing.length} de {aguaTracked.length}: {aguaMissing.slice(0,5).map(uname).join(', ')}{aguaMissing.length>5?'…':''}
-              </div>
-            </div>
-            <span style={{color:'var(--muted)',fontSize:16,flexShrink:0}}>›</span>
-          </div>
-        )}
+        {/* ── PIN DEL MES (corto para Claudio) ── */}
+        <TarjetaPines compacto={esAdmin}/>
 
-        {/* ── VERIFICACIONES DE UNIDADES (salidas y entradas próximas) ── */}
-        {(()=>{
-          const in7 = new Date(now.getFullYear(),now.getMonth(),now.getDate()+7);
-          const hoy0 = new Date(now.getFullYear(),now.getMonth(),now.getDate());
-          const iso = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-          // Recolectar eventos y fusionar salida+entrada del mismo día en "cambio"
-          const evMap = {};
-          reservations.forEach(r=>{
-            if (r.checkOut>=hoy0 && r.checkOut<=in7) {
-              const k = `${iso(r.checkOut)}_${r.unitId}`;
-              evMap[k] = {...(evMap[k]||{}), date:r.checkOut, unitId:r.unitId, salida:true, guestOut:r.guest};
-            }
-            if (r.checkIn >=hoy0 && r.checkIn <=in7) {
-              const k = `${iso(r.checkIn)}_${r.unitId}`;
-              evMap[k] = {...(evMap[k]||{}), date:r.checkIn, unitId:r.unitId, entrada:true, guestIn:r.guest};
-            }
-          });
-          const eventos = Object.values(evMap).map(e=>({
-            ...e, tipo: e.salida&&e.entrada ? 'cambio' : (e.salida?'salida':'entrada')
-          })).sort((a,b)=>a.date-b.date || a.unitId-b.unitId);
-          if (eventos.length===0) return null;
-
-          const titleFor = ev => `Verificación ${ev.tipo} · ${uname(ev.unitId)}`;
-          const yaExiste = ev => tasks.some(t=>t.title===titleFor(ev) && String(t.dueDate||'').slice(0,10)===iso(ev.date));
-          // Las de hoy se hacen desde la tarjeta «Revisión entre huéspedes»
-          const pendientes = eventos.filter(ev=>!yaExiste(ev) && iso(ev.date)!==iso(now));
-          if (pendientes.length===0) return null; // todas creadas → la sección desaparece
-
-          const CHECK_ENTRADA = 'Verificar que el equipo de limpieza dejó la unidad lista para el huésped:\n☐ Limpieza general (pisos, superficies, cocina)\n☐ Baños impecables\n☐ Sábanas y toallas completas y limpias\n☐ A/C funcionando\n☐ Agua caliente\n☐ Electrodomésticos operativos\n☐ Inventario completo (controles, secador, utensilios)\n☐ Sin daños visibles ni olores\n\nSi algo falla: foto + reportar a la compañía de rentas.';
-          const CHECK_SALIDA  = 'Inspeccionar la unidad tras la salida del huésped:\n☐ Daños o faltantes causados por el huésped\n☐ Objetos olvidados\n☐ Estado de electrodomésticos y A/C\n☐ Novedades para reportar a la compañía de rentas\n\nRegistrar con fotos si hay algo anormal.';
-          const CHECK_CAMBIO  = 'Cambio de huésped (salida + entrada el mismo día). Verificar tras la limpieza:\n\nSALIDA:\n☐ Daños o faltantes causados por el huésped\n☐ Objetos olvidados\n\nENTRADA:\n☐ Limpieza general y baños impecables\n☐ Sábanas y toallas completas\n☐ A/C y agua caliente funcionando\n☐ Electrodomésticos e inventario completos\n☐ Sin daños visibles ni olores\n\nSi algo falla: foto + reportar a la compañía de rentas.';
-
-          // Una verificación pendiente de hace días ya no sirve: el huésped se
-          // fue y la unidad se limpió varias veces. Al crear la nueva se retira
-          // la anterior de la misma unidad, así no se acumulan.
-          const esVerificacion = t => /^Verificación (entrada|salida|cambio) · /.test(t.title||'');
-          const tipoDe = t => (String(t.title||'').match(/^Verificación (\w+)/)||[])[1] || '';
-          const limpiarPrevias = async (unitId, tipo) => {
-            // Cualquier verificación previa del mismo tipo en esa unidad, tenga
-            // la fecha que tenga: la nueva la reemplaza.
-            const viejas = tasks.filter(t =>
-              t.unitId === Number(unitId) &&
-              t.status !== 'completado' &&
-              esVerificacion(t) &&
-              tipoDe(t) === tipo
-            );
-            for (const t of viejas) {
-              await authFetch(`/tasks/${t.id}`, { method:'DELETE' });
-            }
-            return viejas.length;
-          };
-
-          const crear = async (ev) => {
-            const desc = ev.tipo==='cambio'?CHECK_CAMBIO:(ev.tipo==='entrada'?CHECK_ENTRADA:CHECK_SALIDA);
-            const guests = [ev.guestOut&&`Sale: ${ev.guestOut}`, ev.guestIn&&`Entra: ${ev.guestIn}`].filter(Boolean).join(' · ');
-            const payload = {
-              unitId: Number(ev.unitId), level:'N1', category:'mantenimiento',
-              title: titleFor(ev),
-              description: desc + (guests?`\n\n${guests}`:''),
-              priority: iso(ev.date)===iso(now) ? 'urgente' : 'normal',
-              type:'preventivo', status:'pendiente', assignee:'Ricardo',
-              dueDate: iso(ev.date),
-            };
-            await limpiarPrevias(ev.unitId, ev.tipo);
-            const r = await authFetch('/tasks',{method:'POST',body:JSON.stringify(payload)});
-            return r.ok;
-          };
-          const crearVarias = async (list, busyKey) => {
-            setVerifBusy(busyKey);
-            for (const ev of list) await crear(ev);
-            await reloadTasks();
-            setVerifBusy('');
-          };
-
-          // Agrupar por día (solo las pendientes: al crearse desaparecen de acá)
-          const dias = {};
-          pendientes.forEach(ev=>{ const k=iso(ev.date); if(!dias[k])dias[k]=[]; dias[k].push(ev); });
-          const diaKeys = Object.keys(dias).sort();
-          const hoyIso = iso(now);
-          const mananaIso = iso(new Date(now.getFullYear(),now.getMonth(),now.getDate()+1));
-          const fmtDia = k => { const d=new Date(k+'T12:00:00'); const lbl=d.toLocaleDateString('es',{weekday:'long',day:'numeric',month:'short'}); return k===hoyIso?`HOY · ${lbl}`:k===mananaIso?`MAÑANA · ${lbl}`:lbl; };
-          const tipoUi = {salida:{ico:'←',lbl:'Salida',col:'var(--urgent)'},entrada:{ico:'→',lbl:'Entrada',col:'var(--done)'},cambio:{ico:'↔',lbl:'Cambio',col:'var(--gold)'}};
-
-          return (
-            <div>
-              <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:8}}>
-                <div className="dash-section-title" style={{marginBottom:0}}>🔎 Verificaciones próximas</div>
-                {pendientes.length>1&&(
-                  <button onClick={()=>crearVarias(pendientes,'all')} disabled={!!verifBusy}
-                    style={{background:'var(--gold)',color:'#1a1208',border:'none',borderRadius:8,padding:'5px 10px',fontSize:10,fontWeight:800,cursor:'pointer'}}>
-                    {verifBusy==='all'?'Creando...':`Crear todas (${pendientes.length})`}
-                  </button>
-                )}
-              </div>
-              <div style={{display:'flex',flexDirection:'column',gap:6}}>
-                {diaKeys.map(dk=>{
-                  const evs = dias[dk];
-                  const abierto = verifOpenDay[dk] ?? (dk===hoyIso||dk===mananaIso);
-                  return (
-                    <div key={dk} style={{background:'var(--surface)',border:'1px solid var(--border)',borderRadius:12,overflow:'hidden'}}>
-                      <div style={{display:'flex',alignItems:'center',gap:8,padding:'9px 12px',background:dk===hoyIso?'rgba(201,150,58,.08)':'transparent'}}>
-                        <button onClick={()=>setVerifOpenDay(p=>({...p,[dk]:!abierto}))}
-                          style={{flex:1,display:'flex',alignItems:'center',gap:8,background:'none',border:'none',cursor:'pointer',textAlign:'left',padding:0}}>
-                          <span style={{fontSize:10,color:'var(--muted)',transition:'transform .15s',transform:abierto?'rotate(90deg)':'none'}}>▶</span>
-                          <span style={{fontSize:11,fontWeight:800,color:dk===hoyIso?'var(--gold)':'var(--text)',textTransform:'capitalize'}}>{fmtDia(dk)}</span>
-                          <span style={{fontSize:9,color:'var(--muted)'}}>{evs.length} unidad{evs.length!==1?'es':''}</span>
-                        </button>
-                        <button onClick={()=>crearVarias(evs,dk)} disabled={!!verifBusy}
-                          style={{background:'var(--bg)',color:'var(--gold)',border:'1px solid var(--gold)',borderRadius:7,padding:'3px 9px',fontSize:9,fontWeight:800,cursor:'pointer',flexShrink:0}}>
-                          {verifBusy===dk?'...':`Crear ${evs.length}`}
-                        </button>
-                      </div>
-                      {abierto&&(
-                        <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(190px,1fr))',gap:6,padding:'0 10px 10px'}}>
-                          {evs.map((ev,i)=>{
-                            const ui = tipoUi[ev.tipo];
-                            const g = ev.guestIn||ev.guestOut||'';
-                            const busy = verifBusy===titleFor(ev)+iso(ev.date);
-                            return (
-                              <div key={i} onClick={()=>!verifBusy&&crearVarias([ev],titleFor(ev)+iso(ev.date))}
-                                style={{display:'flex',alignItems:'center',gap:7,background:'var(--bg)',border:'1px solid var(--border)',borderRadius:9,padding:'7px 9px',cursor:'pointer'}}>
-                                <span style={{fontSize:9,fontWeight:800,color:'var(--gold)',background:'rgba(201,150,58,.1)',padding:'2px 7px',borderRadius:5,flexShrink:0}}>{uname(ev.unitId)}</span>
-                                <div style={{flex:1,minWidth:0}}>
-                                  <span style={{fontSize:10,fontWeight:800,color:ui.col}}>{ui.ico} {ui.lbl}</span>
-                                  {g&&<div style={{fontSize:8,color:'var(--muted)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{g}</div>}
-                                </div>
-                                <span style={{fontSize:13,fontWeight:800,color:'var(--gold)',flexShrink:0}}>{busy?'·':'+'}</span>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-              <div style={{fontSize:9,color:'var(--muted)',marginTop:6,fontStyle:'italic'}}>Tocá una unidad para crear su verificación (asignada a Ricardo) · ↔ Cambio = salida y entrada el mismo día, una sola visita.</div>
-            </div>
-          );
-        })()}
-
-        {/* VENCIDAS */}
-        {vencidas.length>0&&(
-          <div>
-            <div className="dash-section-title">⚠ Tareas vencidas</div>
-            <div style={{display:'flex',flexDirection:'column',gap:6}}>
-              {vencidas.slice(0,3).map(t=>(
-                <div key={t.id} className="dash-overdue" onClick={()=>onNavigate('tasks')}>
-                  <div style={{fontSize:18}}>⚠️</div>
-                  <div style={{flex:1}}>
-                    <div style={{fontSize:13,fontWeight:700,color:'var(--gold)'}}>{t.title}</div>
-                    <div style={{fontSize:10,color:'var(--muted)'}}>{uname(t.unitId)} · Venció {t.dueDate}</div>
-                  </div>
+        {/* ── ACTIVIDAD RECIENTE (plegada) ── */}
+        {recentActivity.length>0 && (
+          <Plegable k="actividad" titulo="Actividad reciente" resumen={actividadHoy?`${actividadHoy} hoy`:'Ver'}>
+            {recentActivity.map((h,i)=>(
+              <div key={i} style={{display:'flex',gap:9,padding:'8px 0',borderTop:i?'1px solid var(--border)':'none'}}>
+                <div style={{width:7,height:7,borderRadius:4,background:'var(--gold)',marginTop:6,flexShrink:0}}/>
+                <div style={{flex:1,minWidth:0}}>
+                  <div style={{fontSize:13.5,fontWeight:600,color:'var(--text)'}}>{uname(h.unitId)} · {h.taskTitle}</div>
+                  <div style={{fontSize:12,color:'var(--muted)'}}>{h.action} · {h.user} · {h.date}</div>
                 </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* URGENTES */}
-        {urgentes.length>0&&(
-          <div>
-            <div className="dash-section-title">🔴 Urgentes</div>
-            <div style={{display:'flex',flexDirection:'column',gap:6}}>
-              {urgentes.slice(0,3).map(t=>(
-                <div key={t.id} className="dash-urgent-card" onClick={()=>onNavigate('tasks')}>
-                  <div className="dash-urgent-title">{t.title}</div>
-                  <div className="dash-urgent-meta">
-                    <span>{uname(t.unitId)}</span>
-                    <span>·</span>
-                    <span>{t.level}</span>
-                    {t.assignee&&<><span>·</span><span>👤 {t.assignee}</span></>}
-                  </div>
-                </div>
-              ))}
-              {urgentes.length>3&&<div style={{fontSize:11,color:'var(--muted)',textAlign:'center',padding:'4px 0'}}
-                onClick={()=>onNavigate('tasks')}>+{urgentes.length-3} más →</div>}
-            </div>
-          </div>
-        )}
-
-        {/* UNIDADES CON MÁS TAREAS */}
-        {unitCounts.length>0&&(
-          <div>
-            <div className="dash-section-title">📊 Tareas por unidad</div>
-            <div className="dash-bar-wrap">
-              {unitCounts.map(({uid,count})=>(
-                <div key={uid} className="dash-bar-row" onClick={()=>onNavigate('units')}>
-                  <div className="dash-bar-label">{SPECIAL[uid]?SPECIAL[uid].split(' ')[0]:uid}</div>
-                  <div className="dash-bar-track">
-                    <div className="dash-bar-fill" style={{width:`${Math.round(count/maxCount*100)}%`,background: tasks.filter(t=>t.unitId===uid&&t.priority==='urgente'&&t.status!=='completado').length>0?'var(--urgent)':'var(--gold)'}}/>
-                  </div>
-                  <div className="dash-bar-val">{count}</div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* ACTIVIDAD RECIENTE */}
-        {recentActivity.length>0&&(
-          <div>
-            <div className="dash-section-title">🕐 Actividad reciente</div>
-            <div className="dash-activity">
-              {recentActivity.map((h,i)=>(
-                <div key={i} className="dash-act-item">
-                  <div className="dash-act-dot" style={{background:'var(--gold)'}}/>
-                  <div style={{flex:1}}>
-                    <div className="dash-act-text">{h.taskTitle}</div>
-                    <div className="dash-act-meta">{h.action} · <span style={{color:'var(--gold)',fontWeight:600}}>{h.user}</span> · {h.date}</div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
+              </div>
+            ))}
+          </Plegable>
         )}
 
         </div>
         <div className="dash-col">
 
-        {/* OCCUPANCY SECTION - only if reservations loaded */}
-        {reservations.length>0&&(
-          <div>
-            <div className="dash-section-title">🏠 Ocupación</div>
+        {/* ── RESUMEN DEL DÍA (computadora) ── */}
+        {resumen && <div className="solo-pc">{resumen}</div>}
 
-            {/* Occupancy KPIs */}
-            <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginBottom:10}}>
-              <div style={{background:'var(--surface)',border:'1px solid var(--border)',borderRadius:12,padding:'12px 14px'}}>
-                <div style={{fontSize:28,fontWeight:800,fontFamily:'var(--serif)',color:occupiedNow.length>0?'var(--urgent)':'var(--done)',lineHeight:1}}>
-                  {occupiedNow.length}<span style={{fontSize:14,color:'var(--muted)'}}>/{rentableUnits.length}</span>
-                </div>
-                <div style={{fontSize:9,color:'var(--muted)',textTransform:'uppercase',letterSpacing:.5,marginTop:3,fontWeight:700}}>Ocupadas ahora</div>
-              </div>
-              <div style={{background:'var(--surface)',border:'1px solid var(--border)',borderRadius:12,padding:'12px 14px'}}>
-                <div style={{fontSize:28,fontWeight:800,fontFamily:'var(--serif)',color:'var(--gold)',lineHeight:1}}>
-                  {monthOccRate!==null?monthOccRate+'%':'—'}
-                </div>
-                <div style={{fontSize:9,color:'var(--muted)',textTransform:'uppercase',letterSpacing:.5,marginTop:3,fontWeight:700}}>Ocupación del mes</div>
-                {monthOccRate!==null&&<div style={{height:3,borderRadius:2,background:'var(--border)',overflow:'hidden',marginTop:6}}>
-                  <div style={{height:'100%',borderRadius:2,background:'var(--gold)',width:monthOccRate+'%'}}/>
-                </div>}
-              </div>
+        {/* ── OCUPACIÓN DEL MES ── */}
+        {reservations.length>0 && monthOccRate!==null && (
+          <div style={tarjeta} onClick={()=>onNavigate('reservations')}>
+            <div style={tituloT}>Ocupación del mes</div>
+            <div style={{fontFamily:'var(--serif)',fontSize:34,fontWeight:700,color:'var(--gold)',lineHeight:1.1,marginTop:4}}>{monthOccRate}%</div>
+            <div style={{height:7,borderRadius:4,background:'var(--border)',overflow:'hidden',marginTop:6}}>
+              <div style={{height:'100%',borderRadius:4,background:'var(--gold)',width:Math.min(100,monthOccRate)+'%'}}/>
             </div>
-
-            {/* Today's checkins/checkouts */}
-            {(checkinsToday.length>0||checkoutsToday.length>0)&&(
-              <div onClick={()=>onNavigate('units')} style={{display:'flex',gap:8,marginBottom:10,cursor:'pointer'}}>
-                {checkinsToday.length>0&&<div style={{flex:1,background:'rgba(45,110,78,.08)',border:'1px solid rgba(45,110,78,.2)',borderRadius:10,padding:'8px 10px'}}>
-                  <div style={{fontSize:10,fontWeight:800,color:'var(--done)',marginBottom:4}}>✈ Check-in hoy ({checkinsToday.length})</div>
-                  {checkinsToday.map((r,i)=><div key={i} style={{fontSize:10,color:'var(--text)'}}>{uname(r.unitId)} · {r.guest}</div>)}
-                </div>}
-                {checkoutsToday.length>0&&<div style={{flex:1,background:'rgba(184,50,50,.06)',border:'1px solid rgba(184,50,50,.15)',borderRadius:10,padding:'8px 10px'}}>
-                  <div style={{fontSize:10,fontWeight:800,color:'var(--urgent)',marginBottom:4}}>🚪 Check-out hoy ({checkoutsToday.length})</div>
-                  {checkoutsToday.map((r,i)=><div key={i} style={{fontSize:10,color:'var(--text)'}}>{uname(r.unitId)} · {r.guest}</div>)}
-                </div>}
-              </div>
-            )}
-
-            {/* Occupied units list */}
-            {occupiedNow.length>0&&(
-              <div style={{display:'flex',gap:5,flexWrap:'wrap',marginBottom:8}}>
-                {occupiedNow.map(uid=>(
-                  <div key={uid} onClick={()=>onNavigate('units')} style={{background:'rgba(184,50,50,.08)',border:'1px solid rgba(184,50,50,.2)',borderRadius:8,padding:'4px 10px',fontSize:11,fontWeight:700,color:'var(--urgent)',cursor:'pointer'}}>
-                    {uname(uid)}
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* Upcoming checkins next 7 days */}
-            {upcomingCheckins.length>0&&(
-              <div>
-                <div style={{fontSize:9,color:'var(--muted)',textTransform:'uppercase',letterSpacing:1,fontWeight:800,marginBottom:6}}>Próximos 7 días</div>
-                {upcomingCheckins.slice(0,4).map((r,i)=>{
-                  const days=Math.ceil((r.checkIn-now)/(1000*60*60*24));
-                  const hasUrgent=tasks.some(t=>t.unitId===r.unitId&&t.status!=='completado'&&t.priority==='urgente');
-                  return (
-                    <div key={i} onClick={()=>onNavigate('units')} style={{display:'flex',alignItems:'center',gap:10,padding:'8px 10px',background:'var(--surface)',border:`1px solid ${hasUrgent?'rgba(184,50,50,.3)':'var(--border)'}`,borderRadius:10,marginBottom:6,cursor:'pointer'}}>
-                      <div style={{width:36,height:36,borderRadius:8,background:hasUrgent?'rgba(184,50,50,.1)':'rgba(201,150,58,.1)',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>
-                        <span style={{fontSize:14}}>{hasUrgent?'⚠️':'🔑'}</span>
-                      </div>
-                      <div style={{flex:1}}>
-                        <div style={{fontSize:12,fontWeight:700,color:'var(--text)'}}>{uname(r.unitId)} · {r.guest}</div>
-                        <div style={{fontSize:10,color:'var(--muted)',marginTop:1}}>{r.checkIn.toLocaleDateString('es-VE',{day:'numeric',month:'short'})}</div>
-                      </div>
-                      <div style={{fontSize:11,fontWeight:800,color:days<=2?'var(--urgent)':days<=4?'var(--gold)':'var(--muted)',background:days<=2?'rgba(184,50,50,.1)':days<=4?'rgba(201,150,58,.1)':'rgba(0,0,0,.04)',padding:'3px 8px',borderRadius:8}}>
-                        {days===1?'Mañana':`${days}d`}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
           </div>
         )}
 
-        {reservations.length===0&&user?.username==='admin'&&(
+        {/* ── PRÓXIMOS DÍAS ── */}
+        {proximos.length>0 && (
+          <div style={tarjeta}>
+            <div style={{...tituloT,marginBottom:4}}>Próximos días</div>
+            {proximos.map((p,i)=>(
+              <div key={i} onClick={()=>onNavigate('reservations')} style={{display:'flex',justifyContent:'space-between',gap:12,padding:'8px 0',borderTop:i?'1px solid var(--border)':'none',fontSize:13.5,cursor:'pointer'}}>
+                <b style={{color:'var(--text)',flexShrink:0}}>{p.etq}</b>
+                <span style={{color:'var(--muted)',textAlign:'right'}}>{p.txt}</span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* ── TAREAS POR CASA (plegada) ── */}
+        {unitCounts.length>0 && (
+          <Plegable k="porCasa" titulo="Tareas abiertas por casa" resumen="Ver">
+            {unitCounts.map(({uid,count})=>{
+              const conUrg = tasks.some(t=>t.unitId===uid&&t.priority==='urgente'&&t.status!=='completado');
+              return (
+                <div key={uid} onClick={()=>onNavigate('units')} style={{display:'flex',alignItems:'center',gap:10,padding:'6px 0',cursor:'pointer'}}>
+                  <div style={{width:96,fontSize:13,fontWeight:700,color:'var(--text)',flexShrink:0}}>{uname(uid)}</div>
+                  <div style={{flex:1,height:7,borderRadius:4,background:'var(--border)',overflow:'hidden'}}>
+                    <div style={{height:'100%',borderRadius:4,width:`${Math.round(count/maxCount*100)}%`,background:conUrg?'var(--urgent)':'var(--gold)'}}/>
+                  </div>
+                  <div style={{fontSize:12.5,color:'var(--muted)',width:70,textAlign:'right',flexShrink:0}}>{count} abierta{count>1?'s':''}</div>
+                </div>
+              );
+            })}
+          </Plegable>
+        )}
+
+        {reservations.length===0&&esAdmin&&(
           <div style={{background:'rgba(201,150,58,.06)',border:'1px dashed rgba(201,150,58,.3)',borderRadius:12,padding:'14px',textAlign:'center'}}>
-            <div style={{fontSize:11,color:'var(--muted)',marginBottom:8}}>📅 Subí el CSV de Hostaway para ver ocupación</div>
-            <button onClick={()=>onNavigate('units')} style={{background:'none',border:'1px solid var(--gold)',color:'var(--gold)',borderRadius:8,padding:'6px 14px',fontSize:11,fontWeight:700,cursor:'pointer'}}>
-              Ir a Unidades → Reservas
+            <div style={{fontSize:12,color:'var(--muted)',marginBottom:8}}>📅 Sube el CSV de Hostaway para ver la ocupación</div>
+            <button onClick={()=>onNavigate('reservations')} style={{background:'none',border:'1px solid var(--gold)',color:'var(--gold)',borderRadius:8,padding:'6px 14px',fontSize:12,fontWeight:700,cursor:'pointer'}}>
+              Ir a Reservas
             </button>
           </div>
         )}
@@ -589,7 +385,7 @@ function DashboardScreen({ onNavigate }) {
             <div className="empty-icon"><Ic d={D.check} sz={22} col="var(--done)"/></div>
             <div className="empty-t">Sin datos aún</div>
             <div className="empty-s">No hay tareas registradas todavía.</div>
-            {user?.username==='admin'&&<button onClick={loadDemoData} style={{marginTop:16,background:'var(--gold)',color:'#1a1208',border:'none',borderRadius:10,padding:'10px 20px',fontSize:12,fontWeight:800,cursor:'pointer',letterSpacing:.5}}>
+            {esAdmin&&<button onClick={loadDemoData} style={{marginTop:16,background:'var(--gold)',color:'#1a1208',border:'none',borderRadius:10,padding:'10px 20px',fontSize:12,fontWeight:800,cursor:'pointer',letterSpacing:.5}}>
               Ver datos de ejemplo
             </button>}
           </div>

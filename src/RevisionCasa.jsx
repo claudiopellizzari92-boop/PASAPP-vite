@@ -3,12 +3,13 @@
 // abre una lista corta y marca cada punto con ✓ (bien) o ✗ (falla).
 //   · Cada falla crea sola una tarea de reparación para esa casa.
 //   · La verificación del día queda completada, con el resultado escrito adentro.
+// 2026-12-01: HojaRevision y revisionesDeHoy también las usa la tarjeta «Hoy» del Inicio (InicioHoy.jsx).
 // No necesita tablas nuevas: usa las mismas tareas de siempre («Verificación … · PAS X»).
 import React, { useState } from 'react';
 import { uname, useAuth } from './nucleo.jsx';
 
 const isoLocal = d => { const x = new Date(d); return `${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,'0')}-${String(x.getDate()).padStart(2,'0')}`; };
-const ES_VERIF = /^Verificación (entrada|salida|cambio) · /;
+export const ES_VERIF = /^Verificación (entrada|salida|cambio) · /;
 
 // Puntos a revisar. «corto» es el nombre que lleva la tarea si falla.
 const SALIDA = [
@@ -35,7 +36,7 @@ const PUNTOS = {
   entrada: ENTRADA,
   cambio: [...SALIDA, ...ENTRADA.filter(p => !['wifi', 'puertaE'].includes(p.id))],
 };
-const NOMBRE = { salida:'Salida', entrada:'Entrada', cambio:'Cambio de huésped' };
+export const NOMBRE = { salida:'Salida', entrada:'Entrada', cambio:'Cambio de huésped' };
 
 // Revisiones que tocan hoy: verificaciones abiertas con fecha hasta hoy, más las
 // salidas/entradas de hoy que todavía no tienen su verificación creada.
@@ -65,7 +66,7 @@ export function revisionesDeHoy(tasks, reservations) {
   return lista.sort((a, b) => (b.atrasada ? 1 : 0) - (a.atrasada ? 1 : 0) || a.unitId - b.unitId);
 }
 
-function HojaRevision({ item, onClose, onListo }) {
+export function HojaRevision({ item, onClose, onListo }) {
   const { user, authFetch } = useAuth();
   const puntos = PUNTOS[item.tipo] || SALIDA;
   const [resp, setResp] = useState({});      // id → { ok:true } | { ok:false, nota, urgente }
