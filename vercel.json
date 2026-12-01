@@ -34,5 +34,10 @@
       "path": "/api/respaldo",
       "schedule": "0 8 * * 0"
     }
-  ]
+  ],
+  "functions": {
+    "api/[...ruta].js": {
+      "maxDuration": 30
+    }
+  }
 }
