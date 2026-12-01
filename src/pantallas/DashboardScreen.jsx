@@ -1,4 +1,5 @@
 // src/pantallas/DashboardScreen.jsx — Porta al Sole
+// 2026-12-01: tarjeta «Avisos en este celular» para activar las notificaciones
 // 2026-12-01: tarjeta «Revisión entre huéspedes · hoy» (lista con ✓/✗; las fallas crean tareas)
 // 2026-12-01: tarjeta «PIN del mes» (cambio mensual del PIN de cada casa)
 // 2026-12-01: nuevo encabezado + tarjetas «Resumen del día» y «Por aprobar» dentro del Inicio
@@ -7,6 +8,7 @@ import React, { useState, useEffect, useCallback, createContext, useContext } fr
 import { D, Ic, SPECIAL, UNIT_IDS, uname, useAuth, vendidaHoy } from '../nucleo.jsx';
 import { TarjetaPines } from '../CambioPin.jsx';
 import { TarjetaRevisiones } from '../RevisionCasa.jsx';
+import { ActivarAvisos } from '../ActivarAvisos.jsx';
 
 // Notificación compatible con Android y escritorio.
 // En Android, `new Notification()` está prohibido (crashea la app);
@@ -244,6 +246,9 @@ function DashboardScreen({ onNavigate }) {
             <button onClick={abrirPropuestas} style={{height:42,padding:'0 15px',border:'none',borderRadius:10,background:'var(--gold)',color:'#1a1208',fontWeight:800,fontSize:13,cursor:'pointer',flexShrink:0}}>Revisar</button>
           </div>
         )}
+
+        {/* ── ACTIVAR AVISOS EN ESTE CELULAR (solo si faltan) ── */}
+        <ActivarAvisos/>
 
         {/* ── REVISIÓN ENTRE HUÉSPEDES DE HOY ── */}
         <TarjetaRevisiones/>

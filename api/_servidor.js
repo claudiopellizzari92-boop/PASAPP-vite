@@ -11,7 +11,7 @@ import express from "express";
 import cors from "cors";
 
 // servidor/routes/index.ts
-import { Router as Router15 } from "express";
+import { Router as Router16 } from "express";
 
 // servidor/routes/health.ts
 import { Router } from "express";
@@ -379,9 +379,10 @@ router2.get("/auth/me", requireAuth, async (req, res) => {
 });
 var auth_default = router2;
 
-// servidor/routes/tasks.ts
+// servidor/routes/avisos.ts
 import { Router as Router3 } from "express";
-import { eq as eq2 } from "drizzle-orm";
+import { sql } from "drizzle-orm";
+import webpush from "web-push";
 
 // servidor/lib/logger.ts
 var escribir = (nivel, a, b) => {
@@ -400,22 +401,185 @@ var logger = {
   child: () => logger
 };
 
+// servidor/routes/avisos.ts
+var router3 = Router3();
+var avisosCron = Router3();
+var userOf = (req) => req.user;
+var rowsOf = (r) => r?.rows ?? r ?? [];
+var TZ = "America/Aruba";
+var preparado = null;
+function preparar() {
+  if (!preparado) {
+    preparado = (async () => {
+      await db.execute(sql`CREATE TABLE IF NOT EXISTS avisos_config (clave TEXT PRIMARY KEY, valor TEXT NOT NULL)`);
+      await db.execute(sql`CREATE TABLE IF NOT EXISTS avisos_suscripciones (
+        endpoint TEXT PRIMARY KEY, username TEXT NOT NULL, datos JSONB NOT NULL,
+        creado TIMESTAMPTZ NOT NULL DEFAULT now(), ultimo_ok TIMESTAMPTZ)`);
+      const nuevas = webpush.generateVAPIDKeys();
+      await db.execute(sql`INSERT INTO avisos_config (clave, valor) VALUES ('vapid', ${JSON.stringify(nuevas)}) ON CONFLICT (clave) DO NOTHING`);
+      const r = rowsOf(await db.execute(sql`SELECT valor FROM avisos_config WHERE clave = 'vapid'`))[0];
+      const k = JSON.parse(r.valor);
+      webpush.setVapidDetails("mailto:avisos@portaalsole.app", k.publicKey, k.privateKey);
+      return { publica: k.publicKey, privada: k.privateKey };
+    })().catch((e) => {
+      preparado = null;
+      throw e;
+    });
+  }
+  return preparado;
+}
+async function avisar(usernames, aviso) {
+  try {
+    await preparar();
+    const subs = rowsOf(await db.execute(sql`SELECT endpoint, datos FROM avisos_suscripciones WHERE username = ANY(${sql.raw(`ARRAY[${usernames.map((u) => `'${u.replace(/'/g, "''")}'`).join(",")}]::text[]`)})`));
+    let enviados = 0;
+    for (const s of subs) {
+      try {
+        await webpush.sendNotification(s.datos, JSON.stringify({ url: "/", ...aviso }), { TTL: 60 * 60 * 12 });
+        enviados++;
+        await db.execute(sql`UPDATE avisos_suscripciones SET ultimo_ok = now() WHERE endpoint = ${s.endpoint}`);
+      } catch (e) {
+        if (e?.statusCode === 404 || e?.statusCode === 410) await db.execute(sql`DELETE FROM avisos_suscripciones WHERE endpoint = ${s.endpoint}`);
+        else logger.warn({ err: String(e?.body || e) }, "Aviso no enviado");
+      }
+    }
+    return enviados;
+  } catch (err) {
+    logger.error({ err }, "Error enviando avisos");
+    return 0;
+  }
+}
+router3.get("/avisos/clave", async (_req, res) => {
+  try {
+    const k = await preparar();
+    res.json({ clave: k.publica });
+  } catch (err) {
+    logger.error({ err }, "Error claves avisos");
+    res.status(500).json({ error: "No se pudieron preparar los avisos" });
+  }
+});
+router3.post("/avisos/suscribir", async (req, res) => {
+  const user = userOf(req);
+  const s = req.body?.suscripcion;
+  if (!user || !s?.endpoint || !s?.keys?.p256dh || !s?.keys?.auth) {
+    res.status(400).json({ error: "Suscripci\xF3n inv\xE1lida" });
+    return;
+  }
+  try {
+    await preparar();
+    await db.execute(sql`INSERT INTO avisos_suscripciones (endpoint, username, datos) VALUES (${s.endpoint}, ${user.username}, ${JSON.stringify(s)}::jsonb)
+      ON CONFLICT (endpoint) DO UPDATE SET username = EXCLUDED.username, datos = EXCLUDED.datos`);
+    res.json({ ok: true });
+  } catch (err) {
+    logger.error({ err }, "Error suscribiendo");
+    res.status(500).json({ error: "No se pudo activar" });
+  }
+});
+router3.delete("/avisos/suscribir", async (req, res) => {
+  const endpoint = req.body?.endpoint;
+  if (!endpoint) {
+    res.status(400).json({ error: "Falta el celular" });
+    return;
+  }
+  try {
+    await preparar();
+    await db.execute(sql`DELETE FROM avisos_suscripciones WHERE endpoint = ${endpoint}`);
+    res.json({ ok: true });
+  } catch (err) {
+    logger.error({ err }, "Error desuscribiendo");
+    res.status(500).json({ error: "No se pudo desactivar" });
+  }
+});
+router3.post("/avisos/prueba", async (req, res) => {
+  const user = userOf(req);
+  if (!user) {
+    res.status(401).json({ error: "No autorizado" });
+    return;
+  }
+  const n = await avisar([user.username], { title: "Porta al Sole", body: "\u2705 Los avisos funcionan en este celular.", tag: "prueba" });
+  res.json({ ok: n > 0, enviados: n });
+});
+var iso = (d) => new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+var nombre = (u) => u === 100 ? "Recepci\xF3n" : u === 101 ? "\xC1reas Comunes" : `PAS ${u}`;
+async function pinesDeHoy(hoy, reservas) {
+  const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
+  const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
+  if (!url || !token) return [];
+  try {
+    const r = await fetch(url, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify(["HGETALL", `pines:${hoy.slice(0, 7)}`]) });
+    const h = (await r.json()).result || [];
+    const out = [];
+    for (let i = 0; i < h.length; i += 2) {
+      const p = JSON.parse(h[i + 1]);
+      if (p.confirmado) continue;
+      const rs = reservas.filter((x) => x.unit_id === Number(p.unitId));
+      if (!rs.some((x) => x.ci < hoy && x.co > hoy)) out.push(Number(p.unitId));
+    }
+    return out.sort((a, b) => a - b);
+  } catch {
+    return [];
+  }
+}
+avisosCron.get("/avisos/manana", async (req, res) => {
+  const secret = process.env.CRON_SECRET;
+  const auth = req.headers.authorization || "";
+  if (!secret || auth !== `Bearer ${secret}` && req.query.secret !== secret) {
+    res.status(401).json({ error: "No autorizado" });
+    return;
+  }
+  try {
+    const hoy = iso(/* @__PURE__ */ new Date());
+    const reservas = rowsOf(await db.execute(sql`
+      SELECT unit_id, to_char(check_in AT TIME ZONE ${TZ}, 'YYYY-MM-DD') AS ci, to_char(check_out AT TIME ZONE ${TZ}, 'YYYY-MM-DD') AS co
+      FROM reservations
+      WHERE check_out >= (now() - interval '2 days') AND check_in <= (now() + interval '62 days')`));
+    const tareas = rowsOf(await db.execute(sql`SELECT id, unit_id, title, priority, status, due_date FROM tasks WHERE status <> 'completado'`));
+    const casasRevision = [...new Set(reservas.filter((r) => r.co === hoy || r.ci === hoy).map((r) => r.unit_id))].sort((a, b) => a - b);
+    const pines = await pinesDeHoy(hoy, reservas);
+    const vencidas = tareas.filter((t) => t.due_date && String(t.due_date).slice(0, 10) < hoy).length;
+    const partes = [];
+    if (casasRevision.length) partes.push(`${casasRevision.length} ${casasRevision.length > 1 ? "revisiones" : "revisi\xF3n"} entre hu\xE9spedes (${casasRevision.map(nombre).join(", ")})`);
+    if (pines.length) partes.push(`${pines.length} PIN para cambiar (${pines.map(nombre).join(", ")})`);
+    if (vencidas) partes.push(`${vencidas} tarea${vencidas > 1 ? "s" : ""} vencida${vencidas > 1 ? "s" : ""}`);
+    let resumen = 0;
+    if (partes.length) resumen = await avisar(["ricardo"], { title: "\u2600\uFE0F Buenos d\xEDas, Ricardo", body: "Hoy: " + partes.join(" \xB7 ") + ".", tag: `manana-${hoy}` });
+    const llegan = [...new Set(reservas.filter((r) => r.ci === hoy).map((r) => r.unit_id))];
+    let alertas = 0;
+    for (const u of llegan) {
+      const urg = tareas.filter((t) => t.unit_id === u && t.priority === "urgente");
+      if (!urg.length) continue;
+      alertas += await avisar(["ricardo", "admin"], {
+        title: `\u26A0\uFE0F ${nombre(u)} recibe hu\xE9sped hoy`,
+        body: urg.length === 1 ? `Tiene una tarea urgente abierta: ${urg[0].title}` : `Tiene ${urg.length} tareas urgentes abiertas: ${urg.slice(0, 3).map((t) => t.title).join(" \xB7 ")}`,
+        tag: `llega-${u}-${hoy}`
+      });
+    }
+    res.json({ ok: true, hoy, resumen, alertas, partes });
+  } catch (err) {
+    logger.error({ err }, "Error en el resumen de la ma\xF1ana");
+    res.status(500).json({ error: "Error en el resumen de la ma\xF1ana" });
+  }
+});
+var avisos_default = router3;
+
 // servidor/routes/tasks.ts
+import { Router as Router4 } from "express";
+import { eq as eq2 } from "drizzle-orm";
 import { v2 as cloudinary } from "cloudinary";
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
   api_key: process.env.CLOUDINARY_API_KEY,
   api_secret: process.env.CLOUDINARY_API_SECRET
 });
-var router3 = Router3();
+var router4 = Router4();
 function today() {
   return (/* @__PURE__ */ new Date()).toISOString().split("T")[0];
 }
-router3.get("/tasks", async (req, res) => {
+router4.get("/tasks", async (req, res) => {
   const rows = await db.select().from(tasksTable).orderBy(tasksTable.id);
   res.json(ListTasksResponse.parse(rows));
 });
-router3.post("/tasks", async (req, res) => {
+router4.post("/tasks", async (req, res) => {
   const parsed = CreateTaskBody.safeParse(req.body);
   if (!parsed.success) {
     req.log.warn({ error: parsed.error.message }, "Invalid create task body");
@@ -440,7 +604,7 @@ router3.post("/tasks", async (req, res) => {
   }).returning();
   res.status(201).json(task);
 });
-router3.patch("/tasks/:id", async (req, res) => {
+router4.patch("/tasks/:id", async (req, res) => {
   const params = UpdateTaskParams.safeParse(req.params);
   if (!params.success) {
     res.status(400).json({ error: params.error.message });
@@ -477,9 +641,14 @@ router3.patch("/tasks/:id", async (req, res) => {
   const hasVisibleChange = parsed.data.status || parsed.data.priority || parsed.data.assignee || parsed.data.dueDate || titleChanged;
   const updatedHistory = hasVisibleChange ? [...existing[0].history ?? [], historyEntry] : existing[0].history ?? [];
   const [task] = await db.update(tasksTable).set({ ...updates, history: updatedHistory }).where(eq2(tasksTable.id, params.data.id)).returning();
+  const quien = req.user?.username;
+  if (parsed.data.status === "completado" && existing[0].status !== "completado" && task.priority === "urgente" && quien && quien !== "admin") {
+    const casa = task.unitId === 100 ? "Recepci\xF3n" : task.unitId === 101 ? "\xC1reas Comunes" : `PAS ${task.unitId}`;
+    await avisar(["admin"], { title: "\u2705 Tarea urgente completada", body: `${casa} \xB7 ${task.title} (${req.user?.displayName || quien})`, tag: `hecha-${task.id}` });
+  }
   res.json(UpdateTaskResponse.parse(task));
 });
-router3.delete("/tasks/:id", async (req, res) => {
+router4.delete("/tasks/:id", async (req, res) => {
   const raw = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
   const id = parseInt(raw, 10);
   if (isNaN(id)) {
@@ -493,7 +662,7 @@ router3.delete("/tasks/:id", async (req, res) => {
   }
   res.sendStatus(204);
 });
-router3.post("/tasks/:id/photo", async (req, res) => {
+router4.post("/tasks/:id/photo", async (req, res) => {
   const rawId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
   const id = parseInt(rawId, 10);
   if (isNaN(id)) {
@@ -547,7 +716,7 @@ router3.post("/tasks/:id/photo", async (req, res) => {
     res.status(500).json({ error: "Error al subir la foto" });
   }
 });
-router3.post("/tasks/:id/notes", async (req, res) => {
+router4.post("/tasks/:id/notes", async (req, res) => {
   const params = AddTaskNoteParams.safeParse(req.params);
   if (!params.success) {
     res.status(400).json({ error: params.error.message });
@@ -596,14 +765,14 @@ function buildUpdateAction(data) {
   return parts.length > 0 ? parts.join(", ") : "Tarea actualizada";
 }
 logger.info("Tasks router loaded");
-var tasks_default = router3;
+var tasks_default = router4;
 
 // servidor/routes/users.ts
-import { Router as Router4 } from "express";
+import { Router as Router5 } from "express";
 import bcrypt2 from "bcryptjs";
 import { eq as eq3 } from "drizzle-orm";
 import { z } from "zod";
-var router4 = Router4();
+var router5 = Router5();
 var CreateUserBody2 = z.object({
   username: z.string().min(2).max(32),
   password: z.string().min(4),
@@ -613,7 +782,7 @@ var UpdateUserBody2 = z.object({
   password: z.string().min(4).optional(),
   displayName: z.string().min(1).max(64).optional()
 });
-router4.get("/users", requireAdmin, async (req, res) => {
+router5.get("/users", requireAdmin, async (req, res) => {
   const users = await db.select({
     id: usersTable.id,
     username: usersTable.username,
@@ -621,7 +790,7 @@ router4.get("/users", requireAdmin, async (req, res) => {
   }).from(usersTable).orderBy(usersTable.id);
   res.json(users);
 });
-router4.post("/users", requireAdmin, async (req, res) => {
+router5.post("/users", requireAdmin, async (req, res) => {
   const parsed = CreateUserBody2.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Datos inv\xE1lidos" });
@@ -637,7 +806,7 @@ router4.post("/users", requireAdmin, async (req, res) => {
     res.status(400).json({ error: "El nombre de usuario ya existe" });
   }
 });
-router4.patch("/users/:id", requireAdmin, async (req, res) => {
+router5.patch("/users/:id", requireAdmin, async (req, res) => {
   const id = parseInt(req.params["id"], 10);
   if (isNaN(id)) {
     res.status(400).json({ error: "ID inv\xE1lido" });
@@ -663,7 +832,7 @@ router4.patch("/users/:id", requireAdmin, async (req, res) => {
   req.log.info({ id, username: user.username }, "User updated");
   res.json(user);
 });
-router4.delete("/users/:id", requireAdmin, async (req, res) => {
+router5.delete("/users/:id", requireAdmin, async (req, res) => {
   const id = parseInt(req.params["id"], 10);
   if (isNaN(id)) {
     res.status(400).json({ error: "ID inv\xE1lido" });
@@ -683,13 +852,13 @@ router4.delete("/users/:id", requireAdmin, async (req, res) => {
   req.log.info({ id, username: existing.username }, "User deleted");
   res.status(204).send();
 });
-var users_default = router4;
+var users_default = router5;
 
 // servidor/routes/measurements.ts
-import { Router as Router5 } from "express";
+import { Router as Router6 } from "express";
 import { eq as eq4, and } from "drizzle-orm";
 import { z as z2 } from "zod";
-var router5 = Router5();
+var router6 = Router6();
 var PERIODO = /^\d{4}-(W\d{2}|\d{2})$/;
 var CreateMeasurementBody = z2.object({
   unitId: z2.number().int().positive(),
@@ -700,7 +869,7 @@ var CreateMeasurementBody = z2.object({
 var UpdateMeasurementBody = z2.object({
   value: z2.number().nonnegative()
 });
-router5.get("/measurements", async (req, res) => {
+router6.get("/measurements", async (req, res) => {
   const unitIdRaw = req.query["unitId"];
   if (unitIdRaw !== void 0) {
     const unitId = parseInt(unitIdRaw, 10);
@@ -715,7 +884,7 @@ router5.get("/measurements", async (req, res) => {
   const rows = await db.select().from(measurementsTable).orderBy(measurementsTable.week, measurementsTable.unitId);
   res.json(rows);
 });
-router5.post("/measurements", async (req, res) => {
+router6.post("/measurements", async (req, res) => {
   const parsed = CreateMeasurementBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.message });
@@ -735,7 +904,7 @@ router5.post("/measurements", async (req, res) => {
   const [row] = await db.insert(measurementsTable).values({ unitId, type, week, value }).returning();
   res.status(201).json(row);
 });
-router5.patch("/measurements/:id", async (req, res) => {
+router6.patch("/measurements/:id", async (req, res) => {
   const id = parseInt(req.params.id, 10);
   if (isNaN(id)) {
     res.status(400).json({ error: "ID inv\xE1lido" });
@@ -754,7 +923,7 @@ router5.patch("/measurements/:id", async (req, res) => {
   const [updated] = await db.update(measurementsTable).set({ value: parsed.data.value }).where(eq4(measurementsTable.id, id)).returning();
   res.json(updated);
 });
-router5.delete("/measurements/:id", async (req, res) => {
+router6.delete("/measurements/:id", async (req, res) => {
   const id = parseInt(req.params.id, 10);
   if (isNaN(id)) {
     res.status(400).json({ error: "ID inv\xE1lido" });
@@ -768,23 +937,23 @@ router5.delete("/measurements/:id", async (req, res) => {
   res.sendStatus(204);
 });
 logger.info("Measurements router loaded");
-var measurements_default = router5;
+var measurements_default = router6;
 
 // servidor/routes/reservations.ts
-import { Router as Router6 } from "express";
-import { sql } from "drizzle-orm";
-var router6 = Router6();
+import { Router as Router7 } from "express";
+import { sql as sql2 } from "drizzle-orm";
+var router7 = Router7();
 var MAX_FILAS = 5e3;
-router6.get("/reservations", async (req, res) => {
+router7.get("/reservations", async (req, res) => {
   try {
-    const result = await db.execute(sql`SELECT * FROM reservations ORDER BY check_in ASC`);
+    const result = await db.execute(sql2`SELECT * FROM reservations ORDER BY check_in ASC`);
     res.json(result.rows ?? result);
   } catch (e) {
     logger.error({ e }, "Error listando reservaciones");
     res.status(500).json({ error: "Error al obtener reservaciones" });
   }
 });
-router6.post("/reservations", async (req, res) => {
+router7.post("/reservations", async (req, res) => {
   const { reservations } = req.body;
   if (!Array.isArray(reservations)) {
     res.status(400).json({ error: "Se requiere array de reservaciones" });
@@ -796,12 +965,12 @@ router6.post("/reservations", async (req, res) => {
   }
   try {
     if (reservations.length === 0) {
-      await db.execute(sql`DELETE FROM reservations`);
+      await db.execute(sql2`DELETE FROM reservations`);
       logger.info({ count: 0 }, "Reservations cleared");
       res.json({ ok: true, count: 0 });
       return;
     }
-    const filas = reservations.map((r) => sql`(
+    const filas = reservations.map((r) => sql2`(
       ${r.unitId},
       ${r.guest || ""},
       ${r.checkIn},
@@ -811,11 +980,11 @@ router6.post("/reservations", async (req, res) => {
       ${r.reservationId || null},
       ${r.isOwner === true}
     )`);
-    await db.execute(sql`
+    await db.execute(sql2`
       WITH borrado AS (DELETE FROM reservations RETURNING 1)
       INSERT INTO reservations
         (unit_id, guest, check_in, check_out, income, hostaway_id, reservation_id, is_owner)
-      VALUES ${sql.join(filas, sql`, `)}
+      VALUES ${sql2.join(filas, sql2`, `)}
     `);
     logger.info({ count: reservations.length }, "Reservations updated");
     res.json({ ok: true, count: reservations.length });
@@ -824,23 +993,23 @@ router6.post("/reservations", async (req, res) => {
     res.status(500).json({ error: "Error al guardar reservaciones" });
   }
 });
-var reservations_default = router6;
+var reservations_default = router7;
 
 // servidor/routes/cancellations.ts
-import { Router as Router7 } from "express";
-import { sql as sql2 } from "drizzle-orm";
-var router7 = Router7();
+import { Router as Router8 } from "express";
+import { sql as sql3 } from "drizzle-orm";
+var router8 = Router8();
 var MAX_FILAS2 = 5e3;
-router7.get("/cancellations", async (req, res) => {
+router8.get("/cancellations", async (req, res) => {
   try {
-    const result = await db.execute(sql2`SELECT * FROM cancellations ORDER BY check_in ASC`);
+    const result = await db.execute(sql3`SELECT * FROM cancellations ORDER BY check_in ASC`);
     res.json(result.rows ?? result);
   } catch (e) {
     logger.error({ e }, "Error listando cancelaciones");
     res.status(500).json({ error: "Error al obtener cancelaciones" });
   }
 });
-router7.post("/cancellations", async (req, res) => {
+router8.post("/cancellations", async (req, res) => {
   const { cancellations } = req.body;
   if (!Array.isArray(cancellations)) {
     res.status(400).json({ error: "Se requiere array de cancelaciones" });
@@ -852,12 +1021,12 @@ router7.post("/cancellations", async (req, res) => {
   }
   try {
     if (cancellations.length === 0) {
-      await db.execute(sql2`DELETE FROM cancellations`);
+      await db.execute(sql3`DELETE FROM cancellations`);
       logger.info({ count: 0 }, "Cancellations cleared");
       res.json({ ok: true, count: 0 });
       return;
     }
-    const filas = cancellations.map((r) => sql2`(
+    const filas = cancellations.map((r) => sql3`(
       ${r.unitId},
       ${r.guest || ""},
       ${r.checkIn},
@@ -866,11 +1035,11 @@ router7.post("/cancellations", async (req, res) => {
       ${r.hostawayId || ""},
       ${r.reservationId || null}
     )`);
-    await db.execute(sql2`
+    await db.execute(sql3`
       WITH borrado AS (DELETE FROM cancellations RETURNING 1)
       INSERT INTO cancellations
         (unit_id, guest, check_in, check_out, income, hostaway_id, reservation_id)
-      VALUES ${sql2.join(filas, sql2`, `)}
+      VALUES ${sql3.join(filas, sql3`, `)}
     `);
     logger.info({ count: cancellations.length }, "Cancellations updated");
     res.json({ ok: true, count: cancellations.length });
@@ -879,12 +1048,12 @@ router7.post("/cancellations", async (req, res) => {
     res.status(500).json({ error: "Error al guardar cancelaciones" });
   }
 });
-var cancellations_default = router7;
+var cancellations_default = router8;
 
 // servidor/routes/expenses.ts
-import { Router as Router8 } from "express";
-import { sql as sql3 } from "drizzle-orm";
-var router8 = Router8();
+import { Router as Router9 } from "express";
+import { sql as sql4 } from "drizzle-orm";
+var router9 = Router9();
 function soloAdmin(req, res, next) {
   const username = req.user?.username;
   if (username === "admin") {
@@ -894,25 +1063,25 @@ function soloAdmin(req, res, next) {
   logger.warn({ username, method: req.method, path: req.path }, "Acceso denegado a gastos");
   res.status(403).json({ error: "Solo el administrador puede acceder a los gastos" });
 }
-router8.use("/expenses", soloAdmin);
+router9.use("/expenses", soloAdmin);
 var FECHA = /^\d{4}-\d{2}-\d{2}$/;
-router8.get("/expenses", async (req, res) => {
+router9.get("/expenses", async (req, res) => {
   try {
-    const result = await db.execute(sql3`SELECT * FROM expenses ORDER BY date DESC, id DESC`);
+    const result = await db.execute(sql4`SELECT * FROM expenses ORDER BY date DESC, id DESC`);
     res.json(result.rows);
   } catch (e) {
     logger.error({ e }, "Error fetching expenses");
     res.status(500).json({ error: "Error al obtener gastos" });
   }
 });
-router8.post("/expenses", async (req, res) => {
+router9.post("/expenses", async (req, res) => {
   const { unitId, concept, amount, category, date } = req.body;
   if (unitId == null || !concept || amount == null) {
     res.status(400).json({ error: "Faltan datos (unitId, concept, amount)" });
     return;
   }
   try {
-    const result = await db.execute(sql3`
+    const result = await db.execute(sql4`
       INSERT INTO expenses (unit_id, concept, amount, category, date, created_by)
       VALUES (${unitId}, ${concept}, ${amount}, ${category || ""}, ${date || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}, ${req.user?.username || ""})
       RETURNING *
@@ -924,7 +1093,7 @@ router8.post("/expenses", async (req, res) => {
     res.status(500).json({ error: "Error al guardar gasto" });
   }
 });
-router8.post("/expenses/bulk", async (req, res) => {
+router9.post("/expenses/bulk", async (req, res) => {
   const { expenses } = req.body;
   if (!Array.isArray(expenses) || expenses.length === 0) {
     res.status(400).json({ error: "Se requiere array de gastos" });
@@ -934,7 +1103,7 @@ router8.post("/expenses/bulk", async (req, res) => {
     let count = 0;
     for (const e of expenses) {
       if (e.unitId == null || !e.concept || e.amount == null) continue;
-      await db.execute(sql3`
+      await db.execute(sql4`
         INSERT INTO expenses (unit_id, concept, amount, category, date, created_by)
         VALUES (${e.unitId}, ${e.concept}, ${e.amount}, ${e.category || ""}, ${e.date || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}, ${req.user?.username || ""})
       `);
@@ -947,7 +1116,7 @@ router8.post("/expenses/bulk", async (req, res) => {
     res.status(500).json({ error: "Error al importar gastos" });
   }
 });
-router8.patch("/expenses/:id", async (req, res) => {
+router9.patch("/expenses/:id", async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) {
     res.status(400).json({ error: "ID inv\xE1lido" });
@@ -955,7 +1124,7 @@ router8.patch("/expenses/:id", async (req, res) => {
   }
   const { unitId, concept, amount, category, date } = req.body;
   try {
-    const result = await db.execute(sql3`
+    const result = await db.execute(sql4`
       UPDATE expenses SET
         unit_id  = COALESCE(${unitId ?? null}, unit_id),
         concept  = COALESCE(${concept ?? null}, concept),
@@ -975,7 +1144,7 @@ router8.patch("/expenses/:id", async (req, res) => {
     res.status(500).json({ error: "Error al actualizar gasto" });
   }
 });
-router8.post("/expenses/delete-range", async (req, res) => {
+router9.post("/expenses/delete-range", async (req, res) => {
   const { from, to } = req.body;
   if (typeof from !== "string" || typeof to !== "string" || !FECHA.test(from) || !FECHA.test(to)) {
     res.status(400).json({ error: "Se requiere from y to (YYYY-MM-DD)" });
@@ -986,7 +1155,7 @@ router8.post("/expenses/delete-range", async (req, res) => {
     return;
   }
   try {
-    const result = await db.execute(sql3`
+    const result = await db.execute(sql4`
       DELETE FROM expenses WHERE date >= ${from} AND date <= ${to}
     `);
     const count = result.rowCount ?? 0;
@@ -997,47 +1166,47 @@ router8.post("/expenses/delete-range", async (req, res) => {
     res.status(500).json({ error: "Error al borrar gastos del per\xEDodo" });
   }
 });
-router8.delete("/expenses/:id", async (req, res) => {
+router9.delete("/expenses/:id", async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) {
     res.status(400).json({ error: "ID inv\xE1lido" });
     return;
   }
   try {
-    await db.execute(sql3`DELETE FROM expenses WHERE id = ${id}`);
+    await db.execute(sql4`DELETE FROM expenses WHERE id = ${id}`);
     res.status(204).end();
   } catch (e) {
     logger.error({ e }, "Error deleting expense");
     res.status(500).json({ error: "Error al borrar gasto" });
   }
 });
-var expenses_default = router8;
+var expenses_default = router9;
 
 // servidor/routes/maintTemplates.ts
-import { Router as Router9 } from "express";
-import { sql as sql4 } from "drizzle-orm";
-var router9 = Router9();
-router9.get("/maint-templates", async (req, res) => {
+import { Router as Router10 } from "express";
+import { sql as sql5 } from "drizzle-orm";
+var router10 = Router10();
+router10.get("/maint-templates", async (req, res) => {
   try {
-    const result = await db.execute(sql4`SELECT * FROM maint_templates ORDER BY title ASC`);
+    const result = await db.execute(sql5`SELECT * FROM maint_templates ORDER BY title ASC`);
     res.json(result.rows);
   } catch (e) {
     logger.error({ e }, "Error fetching maint templates");
     res.status(500).json({ error: "Error al obtener plantillas" });
   }
 });
-router9.post("/maint-templates", async (req, res) => {
+router10.post("/maint-templates", async (req, res) => {
   const { title, description, category, intervalDays, assignee, unitIds } = req.body;
   if (!title || !intervalDays || !Array.isArray(unitIds) || unitIds.length === 0) {
     res.status(400).json({ error: "Faltan datos (title, intervalDays, unitIds)" });
     return;
   }
   try {
-    const result = await db.execute(sql4`
+    const result = await db.execute(sql5`
       INSERT INTO maint_templates (title, description, category, interval_days, assignee, unit_ids)
       VALUES (
         ${title}, ${description || ""}, ${category || "mantenimiento"},
-        ${intervalDays}, ${assignee || ""}, ${sql4.raw(`ARRAY[${unitIds.map(Number).join(",")}]::integer[]`)}
+        ${intervalDays}, ${assignee || ""}, ${sql5.raw(`ARRAY[${unitIds.map(Number).join(",")}]::integer[]`)}
       )
       RETURNING *
     `);
@@ -1048,11 +1217,11 @@ router9.post("/maint-templates", async (req, res) => {
     res.status(500).json({ error: "Error al crear plantilla" });
   }
 });
-router9.patch("/maint-templates/:id", async (req, res) => {
+router10.patch("/maint-templates/:id", async (req, res) => {
   const { title, description, category, intervalDays, assignee, unitIds, active } = req.body;
   try {
-    const unitsClause = Array.isArray(unitIds) && unitIds.length ? sql4.raw(`ARRAY[${unitIds.map(Number).join(",")}]::integer[]`) : null;
-    const result = await db.execute(sql4`
+    const unitsClause = Array.isArray(unitIds) && unitIds.length ? sql5.raw(`ARRAY[${unitIds.map(Number).join(",")}]::integer[]`) : null;
+    const result = await db.execute(sql5`
       UPDATE maint_templates SET
         title         = COALESCE(${title ?? null}, title),
         description   = COALESCE(${description ?? null}, description),
@@ -1074,28 +1243,28 @@ router9.patch("/maint-templates/:id", async (req, res) => {
     res.status(500).json({ error: "Error al actualizar plantilla" });
   }
 });
-router9.delete("/maint-templates/:id", async (req, res) => {
+router10.delete("/maint-templates/:id", async (req, res) => {
   try {
-    await db.execute(sql4`DELETE FROM maint_templates WHERE id = ${Number(req.params.id)}`);
+    await db.execute(sql5`DELETE FROM maint_templates WHERE id = ${Number(req.params.id)}`);
     res.status(204).end();
   } catch (e) {
     logger.error({ e }, "Error deleting maint template");
     res.status(500).json({ error: "Error al borrar plantilla" });
   }
 });
-var maintTemplates_default = router9;
+var maintTemplates_default = router10;
 
 // servidor/routes/occupancy.ts
-import { Router as Router10 } from "express";
-import { sql as sql5 } from "drizzle-orm";
+import { Router as Router11 } from "express";
+import { sql as sql6 } from "drizzle-orm";
 import { z as z3 } from "zod";
-var router10 = Router10();
-var TZ = "America/Aruba";
+var router11 = Router11();
+var TZ2 = "America/Aruba";
 var OccupancyQuery = z3.object({
   from: z3.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   to: z3.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 });
-router10.get("/occupancy/weekly", async (req, res) => {
+router11.get("/occupancy/weekly", async (req, res) => {
   const parsed = OccupancyQuery.safeParse(req.query);
   if (!parsed.success) {
     res.status(400).json({ error: "Parametros 'from' y 'to' requeridos (YYYY-MM-DD)" });
@@ -1107,20 +1276,20 @@ router10.get("/occupancy/weekly", async (req, res) => {
     return;
   }
   try {
-    const result = await db.execute(sql5`
+    const result = await db.execute(sql6`
       WITH noches AS (
         SELECT DISTINCT
           r.unit_id,
           gs::date AS noche
         FROM reservations r
         CROSS JOIN LATERAL generate_series(
-          (r.check_in  AT TIME ZONE ${TZ})::date,
-          (r.check_out AT TIME ZONE ${TZ})::date - INTERVAL '1 day',
+          (r.check_in  AT TIME ZONE ${TZ2})::date,
+          (r.check_out AT TIME ZONE ${TZ2})::date - INTERVAL '1 day',
           INTERVAL '1 day'
         ) AS gs
         WHERE r.unit_id IS NOT NULL
-          AND (r.check_out AT TIME ZONE ${TZ})::date >  ${from}::date
-          AND (r.check_in  AT TIME ZONE ${TZ})::date <= ${to}::date
+          AND (r.check_out AT TIME ZONE ${TZ2})::date >  ${from}::date
+          AND (r.check_in  AT TIME ZONE ${TZ2})::date <= ${to}::date
       )
       SELECT
         unit_id AS "unitId",
@@ -1139,11 +1308,11 @@ router10.get("/occupancy/weekly", async (req, res) => {
   }
 });
 logger.info("Occupancy router loaded");
-var occupancy_default = router10;
+var occupancy_default = router11;
 
 // servidor/routes/invoices.ts
-import { Router as Router11 } from "express";
-import { sql as sql6 } from "drizzle-orm";
+import { Router as Router12 } from "express";
+import { sql as sql7 } from "drizzle-orm";
 import { z as z4 } from "zod";
 import { v2 as cloudinary2 } from "cloudinary";
 cloudinary2.config({
@@ -1151,8 +1320,8 @@ cloudinary2.config({
   api_key: process.env.CLOUDINARY_API_KEY,
   api_secret: process.env.CLOUDINARY_API_SECRET
 });
-var router11 = Router11();
-var userOf = (req) => req.user;
+var router12 = Router12();
+var userOf2 = (req) => req.user;
 var Destino = z4.enum(["mbl", "condominio"]);
 var CreateInvoiceBody = z4.object({
   vendor: z4.string().trim().min(1, "Falta el proveedor").max(120),
@@ -1171,8 +1340,8 @@ var UpdateInvoiceBody = z4.object({
   notes: z4.string().max(1e3).optional()
 });
 var toNum = (v) => v === null || v === void 0 ? null : Number(v);
-var rowsOf = (result) => result?.rows ?? result ?? [];
-var CAMPOS = sql6`
+var rowsOf2 = (result) => result?.rows ?? result ?? [];
+var CAMPOS = sql7`
   id,
   uploaded_by AS "uploadedBy",
   vendor,
@@ -1184,29 +1353,29 @@ var CAMPOS = sql6`
   COALESCE(page_count, 1)      AS "pageCount",
   created_at  AS "createdAt"
 `;
-router11.get("/invoices", async (req, res) => {
-  const user = userOf(req);
+router12.get("/invoices", async (req, res) => {
+  const user = userOf2(req);
   if (!user) {
     res.status(401).json({ error: "No autorizado" });
     return;
   }
   const esAdmin = user.username === "admin";
   try {
-    const result = await db.execute(sql6`
+    const result = await db.execute(sql7`
       SELECT ${CAMPOS}
       FROM invoices
-      WHERE ${esAdmin ? sql6`TRUE` : sql6`uploaded_by = ${user.username}`}
+      WHERE ${esAdmin ? sql7`TRUE` : sql7`uploaded_by = ${user.username}`}
       ORDER BY created_at DESC
       LIMIT 500
     `);
-    res.json(rowsOf(result).map((r) => ({ ...r, amountAwg: toNum(r.amountAwg) })));
+    res.json(rowsOf2(result).map((r) => ({ ...r, amountAwg: toNum(r.amountAwg) })));
   } catch (err) {
     logger.error({ err }, "Error listando facturas");
     res.status(500).json({ error: "Error al leer las facturas" });
   }
 });
-router11.post("/invoices", async (req, res) => {
-  const user = userOf(req);
+router12.post("/invoices", async (req, res) => {
+  const user = userOf2(req);
   if (!user) {
     res.status(401).json({ error: "No autorizado" });
     return;
@@ -1247,20 +1416,20 @@ router11.post("/invoices", async (req, res) => {
     }
   }
   try {
-    const result = await db.execute(sql6`
+    const result = await db.execute(sql7`
       INSERT INTO invoices (uploaded_by, vendor, destino, amount_awg, notes, photo_url, file_type, page_count)
       VALUES (${user.username}, ${vendor}, ${destino}, ${amountAwg ?? null}, ${notes ?? ""}, ${photoUrl}, ${fileType}, ${pageCount})
       RETURNING ${CAMPOS}
     `);
-    const row = rowsOf(result)[0];
+    const row = rowsOf2(result)[0];
     res.status(201).json({ ...row, amountAwg: toNum(row?.amountAwg) });
   } catch (err) {
     logger.error({ err, photoUrl }, "Error guardando la factura");
     res.status(500).json({ error: "La foto se subio pero no se pudo guardar la factura" });
   }
 });
-router11.post("/invoices/firma", async (req, res) => {
-  const user = userOf(req);
+router12.post("/invoices/firma", async (req, res) => {
+  const user = userOf2(req);
   if (!user) {
     res.status(401).json({ error: "No autorizado" });
     return;
@@ -1279,8 +1448,8 @@ router11.post("/invoices/firma", async (req, res) => {
   const signature = cloudinary2.utils.api_sign_request(params, process.env.CLOUDINARY_API_SECRET);
   res.json({ ...params, signature, apiKey: process.env.CLOUDINARY_API_KEY, cloudName: process.env.CLOUDINARY_CLOUD_NAME });
 });
-router11.patch("/invoices/:id", async (req, res) => {
-  const user = userOf(req);
+router12.patch("/invoices/:id", async (req, res) => {
+  const user = userOf2(req);
   if (!user) {
     res.status(401).json({ error: "No autorizado" });
     return;
@@ -1303,17 +1472,17 @@ router11.patch("/invoices/:id", async (req, res) => {
   }
   const esAdmin = user.username === "admin";
   try {
-    const result = await db.execute(sql6`
+    const result = await db.execute(sql7`
       UPDATE invoices SET
         vendor     = COALESCE(${vendor ?? null}, vendor),
         destino    = COALESCE(${destino ?? null}, destino),
         notes      = COALESCE(${notes ?? null}, notes),
-        amount_awg = ${amountAwg === void 0 ? sql6`amount_awg` : sql6`${amountAwg}`}
+        amount_awg = ${amountAwg === void 0 ? sql7`amount_awg` : sql7`${amountAwg}`}
       WHERE id = ${id}
-        AND ${esAdmin ? sql6`TRUE` : sql6`uploaded_by = ${user.username}`}
+        AND ${esAdmin ? sql7`TRUE` : sql7`uploaded_by = ${user.username}`}
       RETURNING ${CAMPOS}
     `);
-    const row = rowsOf(result)[0];
+    const row = rowsOf2(result)[0];
     if (!row) {
       res.status(404).json({ error: "Factura no encontrada" });
       return;
@@ -1324,8 +1493,8 @@ router11.patch("/invoices/:id", async (req, res) => {
     res.status(500).json({ error: "Error al actualizar la factura" });
   }
 });
-router11.delete("/invoices/:id", async (req, res) => {
-  const user = userOf(req);
+router12.delete("/invoices/:id", async (req, res) => {
+  const user = userOf2(req);
   if (!user) {
     res.status(401).json({ error: "No autorizado" });
     return;
@@ -1338,13 +1507,13 @@ router11.delete("/invoices/:id", async (req, res) => {
   }
   const esAdmin = user.username === "admin";
   try {
-    const result = await db.execute(sql6`
+    const result = await db.execute(sql7`
       DELETE FROM invoices
       WHERE id = ${id}
-        AND ${esAdmin ? sql6`TRUE` : sql6`uploaded_by = ${user.username}`}
+        AND ${esAdmin ? sql7`TRUE` : sql7`uploaded_by = ${user.username}`}
       RETURNING id
     `);
-    if (rowsOf(result).length === 0) {
+    if (rowsOf2(result).length === 0) {
       res.status(404).json({ error: "Factura no encontrada" });
       return;
     }
@@ -1355,11 +1524,11 @@ router11.delete("/invoices/:id", async (req, res) => {
   }
 });
 logger.info("Invoices router loaded");
-var invoices_default = router11;
+var invoices_default = router12;
 
 // servidor/routes/findings.ts
-import { Router as Router12 } from "express";
-import { sql as sql7 } from "drizzle-orm";
+import { Router as Router13 } from "express";
+import { sql as sql8 } from "drizzle-orm";
 import { z as z5 } from "zod";
 import { v2 as cloudinary3 } from "cloudinary";
 cloudinary3.config({
@@ -1367,8 +1536,8 @@ cloudinary3.config({
   api_key: process.env.CLOUDINARY_API_KEY,
   api_secret: process.env.CLOUDINARY_API_SECRET
 });
-var router12 = Router12();
-var userOf2 = (req) => req.user;
+var router13 = Router13();
+var userOf3 = (req) => req.user;
 var Severity = z5.enum(["leve", "normal", "grave"]);
 var Status = z5.enum(["pendiente", "reclamado", "resuelto"]);
 var Kind = z5.enum(["unidad", "servicio"]);
@@ -1399,8 +1568,8 @@ var UpdateBody = z5.object({
   detectedAt: z5.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   notes: z5.string().max(2e3).optional()
 });
-var rowsOf2 = (r) => r?.rows ?? r ?? [];
-var CAMPOS2 = sql7`
+var rowsOf3 = (r) => r?.rows ?? r ?? [];
+var CAMPOS2 = sql8`
   id,
   kind,
   unit_id     AS "unitId",
@@ -1431,21 +1600,21 @@ var limpiar = (r) => ({
   resolvedAt: fecha(r.resolvedAt),
   photos: Array.isArray(r.photos) ? r.photos : []
 });
-router12.get("/findings", async (req, res) => {
+router13.get("/findings", async (req, res) => {
   try {
-    const result = await db.execute(sql7`
+    const result = await db.execute(sql8`
       SELECT ${CAMPOS2} FROM findings
       ORDER BY detected_at DESC, id DESC
       LIMIT 1000
     `);
-    res.json(rowsOf2(result).map(limpiar));
+    res.json(rowsOf3(result).map(limpiar));
   } catch (err) {
     logger.error({ err }, "Error listando hallazgos");
     res.status(500).json({ error: "Error al leer los hallazgos" });
   }
 });
-router12.post("/findings", async (req, res) => {
-  const user = userOf2(req);
+router13.post("/findings", async (req, res) => {
+  const user = userOf3(req);
   if (!user) {
     res.status(401).json({ error: "No autorizado" });
     return;
@@ -1479,7 +1648,7 @@ router12.post("/findings", async (req, res) => {
     return;
   }
   try {
-    const result = await db.execute(sql7`
+    const result = await db.execute(sql8`
       INSERT INTO findings
         (kind, unit_id, guest, detected_time, title, description, category,
          severity, photos, reported_by, detected_at)
@@ -1491,13 +1660,13 @@ router12.post("/findings", async (req, res) => {
       )
       RETURNING ${CAMPOS2}
     `);
-    res.status(201).json(limpiar(rowsOf2(result)[0]));
+    res.status(201).json(limpiar(rowsOf3(result)[0]));
   } catch (err) {
     logger.error({ err }, "Error guardando el hallazgo");
     res.status(500).json({ error: "Error al guardar el hallazgo" });
   }
 });
-router12.patch("/findings/:id", async (req, res) => {
+router13.patch("/findings/:id", async (req, res) => {
   const raw = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
   const id = parseInt(raw, 10);
   if (isNaN(id)) {
@@ -1515,7 +1684,7 @@ router12.patch("/findings/:id", async (req, res) => {
     return;
   }
   try {
-    const result = await db.execute(sql7`
+    const result = await db.execute(sql8`
       UPDATE findings SET
         kind        = COALESCE(${d.kind ?? null}, kind),
         unit_id     = CASE WHEN ${d.kind ?? null} = 'servicio' THEN NULL
@@ -1537,7 +1706,7 @@ router12.patch("/findings/:id", async (req, res) => {
       WHERE id = ${id}
       RETURNING ${CAMPOS2}
     `);
-    const row = rowsOf2(result)[0];
+    const row = rowsOf3(result)[0];
     if (!row) {
       res.status(404).json({ error: "Hallazgo no encontrado" });
       return;
@@ -1548,7 +1717,7 @@ router12.patch("/findings/:id", async (req, res) => {
     res.status(500).json({ error: "Error al actualizar el hallazgo" });
   }
 });
-router12.post("/findings/:id/photo", async (req, res) => {
+router13.post("/findings/:id/photo", async (req, res) => {
   const raw = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
   const id = parseInt(raw, 10);
   if (isNaN(id)) {
@@ -1561,7 +1730,7 @@ router12.post("/findings/:id/photo", async (req, res) => {
     return;
   }
   try {
-    const existe = rowsOf2(await db.execute(sql7`SELECT unit_id FROM findings WHERE id = ${id}`))[0];
+    const existe = rowsOf3(await db.execute(sql8`SELECT unit_id FROM findings WHERE id = ${id}`))[0];
     if (!existe) {
       res.status(404).json({ error: "Hallazgo no encontrado" });
       return;
@@ -1573,19 +1742,19 @@ router12.post("/findings/:id/photo", async (req, res) => {
       resource_type: "image",
       transformation: [{ quality: "auto", fetch_format: "auto" }]
     });
-    const result = await db.execute(sql7`
+    const result = await db.execute(sql8`
       UPDATE findings
       SET photos = photos || ${JSON.stringify([up.secure_url])}::jsonb
       WHERE id = ${id}
       RETURNING ${CAMPOS2}
     `);
-    res.json(limpiar(rowsOf2(result)[0]));
+    res.json(limpiar(rowsOf3(result)[0]));
   } catch (err) {
     logger.error({ err }, "Error agregando foto al hallazgo");
     res.status(500).json({ error: "Error al subir la foto" });
   }
 });
-router12.delete("/findings/:id", async (req, res) => {
+router13.delete("/findings/:id", async (req, res) => {
   const raw = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
   const id = parseInt(raw, 10);
   if (isNaN(id)) {
@@ -1593,8 +1762,8 @@ router12.delete("/findings/:id", async (req, res) => {
     return;
   }
   try {
-    const result = await db.execute(sql7`DELETE FROM findings WHERE id = ${id} RETURNING id`);
-    if (rowsOf2(result).length === 0) {
+    const result = await db.execute(sql8`DELETE FROM findings WHERE id = ${id} RETURNING id`);
+    if (rowsOf3(result).length === 0) {
       res.status(404).json({ error: "Hallazgo no encontrado" });
       return;
     }
@@ -1605,17 +1774,17 @@ router12.delete("/findings/:id", async (req, res) => {
   }
 });
 logger.info("Findings router loaded");
-var findings_default = router12;
+var findings_default = router13;
 
 // servidor/routes/unitAccess.ts
-import { Router as Router13 } from "express";
-import { sql as sql8 } from "drizzle-orm";
+import { Router as Router14 } from "express";
+import { sql as sql9 } from "drizzle-orm";
 import { z as z6 } from "zod";
-var router13 = Router13();
+var router14 = Router14();
 var CON_ACCESO = /* @__PURE__ */ new Set(["admin", "ricardo"]);
-var userOf3 = (req) => req.user;
+var userOf4 = (req) => req.user;
 function requireAccess(req, res, next) {
-  const user = userOf3(req);
+  const user = userOf4(req);
   if (!user || !CON_ACCESO.has(user.username)) {
     res.status(404).json({ error: "No encontrado" });
     return;
@@ -1628,8 +1797,8 @@ var UpsertBody = z6.object({
   wifiPass: z6.string().max(120).optional(),
   notes: z6.string().max(500).optional()
 });
-var rowsOf3 = (r) => r?.rows ?? r ?? [];
-var CAMPOS3 = sql8`
+var rowsOf4 = (r) => r?.rows ?? r ?? [];
+var CAMPOS3 = sql9`
   unit_id    AS "unitId",
   door_pin   AS "doorPin",
   wifi_name  AS "wifiName",
@@ -1638,19 +1807,19 @@ var CAMPOS3 = sql8`
   updated_by AS "updatedBy",
   updated_at AS "updatedAt"
 `;
-router13.get("/unit-access", requireAccess, async (req, res) => {
+router14.get("/unit-access", requireAccess, async (req, res) => {
   try {
-    const result = await db.execute(sql8`
+    const result = await db.execute(sql9`
       SELECT ${CAMPOS3} FROM unit_access ORDER BY unit_id
     `);
-    res.json(rowsOf3(result));
+    res.json(rowsOf4(result));
   } catch (err) {
     logger.error({ err }, "Error listando accesos");
     res.status(500).json({ error: "Error al leer los accesos" });
   }
 });
-router13.put("/unit-access/:unitId", requireAccess, async (req, res) => {
-  const user = userOf3(req);
+router14.put("/unit-access/:unitId", requireAccess, async (req, res) => {
+  const user = userOf4(req);
   const raw = Array.isArray(req.params.unitId) ? req.params.unitId[0] : req.params.unitId;
   const unitId = parseInt(raw, 10);
   if (isNaN(unitId) || unitId <= 0) {
@@ -1664,7 +1833,7 @@ router13.put("/unit-access/:unitId", requireAccess, async (req, res) => {
   }
   const { doorPin, wifiName, wifiPass, notes } = parsed.data;
   try {
-    const result = await db.execute(sql8`
+    const result = await db.execute(sql9`
       INSERT INTO unit_access (unit_id, door_pin, wifi_name, wifi_pass, notes, updated_by, updated_at)
       VALUES (
         ${unitId}, ${doorPin ?? ""}, ${wifiName ?? ""}, ${wifiPass ?? ""},
@@ -1679,13 +1848,13 @@ router13.put("/unit-access/:unitId", requireAccess, async (req, res) => {
         updated_at = now()
       RETURNING ${CAMPOS3}
     `);
-    res.json(rowsOf3(result)[0]);
+    res.json(rowsOf4(result)[0]);
   } catch (err) {
     logger.error({ err }, "Error guardando el acceso");
     res.status(500).json({ error: "Error al guardar los accesos" });
   }
 });
-router13.delete("/unit-access/:unitId", requireAccess, async (req, res) => {
+router14.delete("/unit-access/:unitId", requireAccess, async (req, res) => {
   const raw = Array.isArray(req.params.unitId) ? req.params.unitId[0] : req.params.unitId;
   const unitId = parseInt(raw, 10);
   if (isNaN(unitId)) {
@@ -1693,10 +1862,10 @@ router13.delete("/unit-access/:unitId", requireAccess, async (req, res) => {
     return;
   }
   try {
-    const result = await db.execute(sql8`
+    const result = await db.execute(sql9`
       DELETE FROM unit_access WHERE unit_id = ${unitId} RETURNING unit_id
     `);
-    if (rowsOf3(result).length === 0) {
+    if (rowsOf4(result).length === 0) {
       res.status(404).json({ error: "No encontrado" });
       return;
     }
@@ -1707,11 +1876,11 @@ router13.delete("/unit-access/:unitId", requireAccess, async (req, res) => {
   }
 });
 logger.info("Unit access router loaded");
-var unitAccess_default = router13;
+var unitAccess_default = router14;
 
 // servidor/routes/equipos.ts
-import { Router as Router14 } from "express";
-import { sql as sql9 } from "drizzle-orm";
+import { Router as Router15 } from "express";
+import { sql as sql10 } from "drizzle-orm";
 import { z as z7 } from "zod";
 import { v2 as cloudinary4 } from "cloudinary";
 cloudinary4.config({
@@ -1719,13 +1888,13 @@ cloudinary4.config({
   api_key: process.env.CLOUDINARY_API_KEY,
   api_secret: process.env.CLOUDINARY_API_SECRET
 });
-var router14 = Router14();
-var userOf4 = (req) => req.user;
-var rowsOf4 = (r) => r?.rows ?? r ?? [];
+var router15 = Router15();
+var userOf5 = (req) => req.user;
+var rowsOf5 = (r) => r?.rows ?? r ?? [];
 var tablaLista = null;
 var asegurarTabla = () => {
   if (!tablaLista) {
-    tablaLista = db.execute(sql9`
+    tablaLista = db.execute(sql10`
       CREATE TABLE IF NOT EXISTS equipos (
         id             SERIAL PRIMARY KEY,
         unit_id        INTEGER NOT NULL,
@@ -1767,7 +1936,7 @@ var Base = {
 };
 var CreateBody2 = z7.object(Base);
 var UpdateBody2 = z7.object(Base).partial();
-var CAMPOS4 = sql9`
+var CAMPOS4 = sql10`
   id, unit_id AS "unitId", tipo, ubicacion, marca, modelo, serie,
   to_char(fecha_compra, 'YYYY-MM-DD')   AS "fechaCompra",
   to_char(garantia_hasta, 'YYYY-MM-DD') AS "garantiaHasta",
@@ -1775,18 +1944,18 @@ var CAMPOS4 = sql9`
   created_at AS "createdAt", updated_at AS "updatedAt"
 `;
 var fotoValida = (u) => !u || u.startsWith(`https://res.cloudinary.com/${process.env.CLOUDINARY_CLOUD_NAME}/`);
-router14.get("/equipos", async (_req, res) => {
+router15.get("/equipos", async (_req, res) => {
   try {
     await asegurarTabla();
-    const r = await db.execute(sql9`SELECT ${CAMPOS4} FROM equipos ORDER BY unit_id, tipo, ubicacion, id`);
-    res.json(rowsOf4(r));
+    const r = await db.execute(sql10`SELECT ${CAMPOS4} FROM equipos ORDER BY unit_id, tipo, ubicacion, id`);
+    res.json(rowsOf5(r));
   } catch (err) {
     logger.error({ err }, "Error listando equipos");
     res.status(500).json({ error: "Error al leer los equipos" });
   }
 });
-router14.post("/equipos/firma", async (req, res) => {
-  const user = userOf4(req);
+router15.post("/equipos/firma", async (req, res) => {
+  const user = userOf5(req);
   if (!user) {
     res.status(401).json({ error: "No autorizado" });
     return;
@@ -1796,8 +1965,8 @@ router14.post("/equipos/firma", async (req, res) => {
   const signature = cloudinary4.utils.api_sign_request(params, process.env.CLOUDINARY_API_SECRET);
   res.json({ ...params, signature, apiKey: process.env.CLOUDINARY_API_KEY, cloudName: process.env.CLOUDINARY_CLOUD_NAME });
 });
-router14.post("/equipos", async (req, res) => {
-  const user = userOf4(req);
+router15.post("/equipos", async (req, res) => {
+  const user = userOf5(req);
   const p = CreateBody2.safeParse(req.body);
   if (!p.success) {
     res.status(400).json({ error: p.error.issues[0]?.message ?? "Datos inv\xE1lidos" });
@@ -1810,20 +1979,20 @@ router14.post("/equipos", async (req, res) => {
   }
   try {
     await asegurarTabla();
-    const r = await db.execute(sql9`
+    const r = await db.execute(sql10`
       INSERT INTO equipos (unit_id, tipo, ubicacion, marca, modelo, serie, fecha_compra, garantia_hasta, proveedor, notas, foto_url, creado_por)
       VALUES (${d.unitId}, ${d.tipo}, ${d.ubicacion ?? ""}, ${d.marca ?? ""}, ${d.modelo ?? ""}, ${d.serie ?? ""},
               ${d.fechaCompra ?? null}::date, ${d.garantiaHasta ?? null}::date, ${d.proveedor ?? ""}, ${d.notas ?? ""},
               ${d.fotoUrl ?? null}, ${user?.username ?? ""})
       RETURNING ${CAMPOS4}
     `);
-    res.status(201).json(rowsOf4(r)[0]);
+    res.status(201).json(rowsOf5(r)[0]);
   } catch (err) {
     logger.error({ err }, "Error creando equipo");
     res.status(500).json({ error: "Error al guardar el equipo" });
   }
 });
-router14.patch("/equipos/:id", async (req, res) => {
+router15.patch("/equipos/:id", async (req, res) => {
   const id = parseInt(String(req.params.id), 10);
   if (isNaN(id)) {
     res.status(400).json({ error: "ID inv\xE1lido" });
@@ -1839,10 +2008,10 @@ router14.patch("/equipos/:id", async (req, res) => {
     res.status(400).json({ error: "Foto de origen no v\xE1lido" });
     return;
   }
-  const fecha2 = (v, col) => v === void 0 ? sql9.raw(col) : v === null ? sql9`NULL` : sql9`${v}::date`;
+  const fecha2 = (v, col) => v === void 0 ? sql10.raw(col) : v === null ? sql10`NULL` : sql10`${v}::date`;
   try {
     await asegurarTabla();
-    const r = await db.execute(sql9`
+    const r = await db.execute(sql10`
       UPDATE equipos SET
         unit_id        = COALESCE(${d.unitId ?? null}, unit_id),
         tipo           = COALESCE(${d.tipo ?? null}, tipo),
@@ -1854,12 +2023,12 @@ router14.patch("/equipos/:id", async (req, res) => {
         garantia_hasta = ${fecha2(d.garantiaHasta, "garantia_hasta")},
         proveedor      = COALESCE(${d.proveedor ?? null}, proveedor),
         notas          = COALESCE(${d.notas ?? null}, notas),
-        foto_url       = ${d.fotoUrl === void 0 ? sql9.raw("foto_url") : sql9`${d.fotoUrl}`},
+        foto_url       = ${d.fotoUrl === void 0 ? sql10.raw("foto_url") : sql10`${d.fotoUrl}`},
         updated_at     = now()
       WHERE id = ${id}
       RETURNING ${CAMPOS4}
     `);
-    const row = rowsOf4(r)[0];
+    const row = rowsOf5(r)[0];
     if (!row) {
       res.status(404).json({ error: "Equipo no encontrado" });
       return;
@@ -1870,7 +2039,7 @@ router14.patch("/equipos/:id", async (req, res) => {
     res.status(500).json({ error: "Error al guardar el equipo" });
   }
 });
-router14.delete("/equipos/:id", async (req, res) => {
+router15.delete("/equipos/:id", async (req, res) => {
   const id = parseInt(String(req.params.id), 10);
   if (isNaN(id)) {
     res.status(400).json({ error: "ID inv\xE1lido" });
@@ -1878,8 +2047,8 @@ router14.delete("/equipos/:id", async (req, res) => {
   }
   try {
     await asegurarTabla();
-    const r = await db.execute(sql9`DELETE FROM equipos WHERE id = ${id} RETURNING id`);
-    if (!rowsOf4(r).length) {
+    const r = await db.execute(sql10`DELETE FROM equipos WHERE id = ${id} RETURNING id`);
+    if (!rowsOf5(r).length) {
       res.status(404).json({ error: "Equipo no encontrado" });
       return;
     }
@@ -1889,25 +2058,27 @@ router14.delete("/equipos/:id", async (req, res) => {
     res.status(500).json({ error: "Error al borrar el equipo" });
   }
 });
-var equipos_default = router14;
+var equipos_default = router15;
 
 // servidor/routes/index.ts
-var router15 = Router15();
-router15.use(health_default);
-router15.use(auth_default);
-router15.use(requireAuth, tasks_default);
-router15.use(requireAuth, users_default);
-router15.use(requireAuth, measurements_default);
-router15.use(requireAuth, reservations_default);
-router15.use(requireAuth, cancellations_default);
-router15.use(requireAuth, expenses_default);
-router15.use(requireAuth, maintTemplates_default);
-router15.use(requireAuth, occupancy_default);
-router15.use(requireAuth, invoices_default);
-router15.use(requireAuth, findings_default);
-router15.use(requireAuth, unitAccess_default);
-router15.use(requireAuth, equipos_default);
-var routes_default = router15;
+var router16 = Router16();
+router16.use(health_default);
+router16.use(auth_default);
+router16.use(avisosCron);
+router16.use(requireAuth, tasks_default);
+router16.use(requireAuth, users_default);
+router16.use(requireAuth, measurements_default);
+router16.use(requireAuth, reservations_default);
+router16.use(requireAuth, cancellations_default);
+router16.use(requireAuth, expenses_default);
+router16.use(requireAuth, maintTemplates_default);
+router16.use(requireAuth, occupancy_default);
+router16.use(requireAuth, invoices_default);
+router16.use(requireAuth, findings_default);
+router16.use(requireAuth, unitAccess_default);
+router16.use(requireAuth, equipos_default);
+router16.use(requireAuth, avisos_default);
+var routes_default = router16;
 
 // servidor/app.ts
 var app = express();

@@ -7,6 +7,19 @@
 
 export const NOVEDADES = [
   {
+    id: 19,
+    fecha: '2026-12-01',
+    para: 'todos',
+    titulo: 'Avisos en el celular',
+    puntos: [
+      'En el Inicio aparece «Avisos en este celular»: toca «Activar avisos» y acepta el permiso.',
+      'Ricardo recibe cada mañana a las 7 el resumen del día: revisiones entre huéspedes, PIN para cambiar y tareas vencidas.',
+      'Los dos reciben un aviso si llega un huésped a una casa que tiene una tarea urgente abierta.',
+      'Claudio recibe un aviso cuando se completa una tarea urgente.',
+      'En iPhone, primero hay que instalar la app (Compartir → Agregar a inicio).',
+    ],
+  },
+  {
     id: 18,
     fecha: '2026-12-01',
     para: 'todos',

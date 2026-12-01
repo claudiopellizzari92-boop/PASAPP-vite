@@ -86,3 +86,30 @@ self.addEventListener('fetch', e => {
   // 4) Todo lo demás (dominios externos): red directa
   e.respondWith(fetch(req).catch(() => caches.match(req)));
 });
+
+// ── Avisos en el celular (2026-12-01) ─────────────────────────────
+// El servidor manda el aviso; acá se muestra como notificación del teléfono.
+self.addEventListener('push', e => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch { d = { body: e.data && e.data.text() }; }
+  e.waitUntil(self.registration.showNotification(d.title || 'Porta al Sole', {
+    body: d.body || '',
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
+    tag: d.tag || undefined,
+    data: { url: d.url || '/' },
+  }));
+});
+
+// Al tocar el aviso se abre la app (o se trae al frente si ya estaba abierta)
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const url = (e.notification.data && e.notification.data.url) || '/';
+  e.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(ws => {
+      const w = ws.find(c => c.url.startsWith(self.location.origin));
+      if (w) { w.focus(); return w.navigate ? w.navigate(url) : null; }
+      return self.clients.openWindow(url);
+    })
+  );
+});

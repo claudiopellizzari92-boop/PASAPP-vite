@@ -1,3 +1,4 @@
+import { avisar } from "./avisos";
 import { Router, type IRouter } from "express";
 import { eq } from "drizzle-orm";
 import { db, tasksTable } from "@workspace/db";
@@ -126,6 +127,13 @@ router.patch("/tasks/:id", async (req, res): Promise<void> => {
     .set({ ...updates, history: updatedHistory })
     .where(eq(tasksTable.id, params.data.id))
     .returning();
+
+  // 2026-12-01: aviso a Claudio cuando Ricardo (u otro técnico) cierra una tarea urgente
+  const quien = (req as any).user?.username;
+  if (parsed.data.status === "completado" && existing[0].status !== "completado" && task.priority === "urgente" && quien && quien !== "admin") {
+    const casa = task.unitId === 100 ? "Recepción" : task.unitId === 101 ? "Áreas Comunes" : `PAS ${task.unitId}`;
+    await avisar(["admin"], { title: "✅ Tarea urgente completada", body: `${casa} · ${task.title} (${(req as any).user?.displayName || quien})`, tag: `hecha-${task.id}` });
+  }
 
   res.json(UpdateTaskResponse.parse(task));
 });
