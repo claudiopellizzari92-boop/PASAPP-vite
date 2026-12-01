@@ -1,8 +1,10 @@
 // src/nucleo.jsx — Porta al Sole: sesión, conexión con el servidor, constantes y piezas compartidas
 // (separado de App.jsx el 2026-11-30, sin cambios de funcionamiento)
+// 2026-12-01: el servidor pasa de Render a Vercel: la dirección del servidor es «/api»
 import React, { useState, useEffect, useCallback, createContext, useContext } from 'react';
 
-const API = 'https://porta-al-sole-api.onrender.com/api';
+// 2026-12-01: el servidor ahora corre en el mismo Vercel que la app (antes en Render)
+const API = '/api';
 
 /* AUTH */
 const AuthCtx = createContext(null);

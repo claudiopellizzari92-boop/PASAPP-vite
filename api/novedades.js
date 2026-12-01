@@ -5,7 +5,8 @@
 //   GET  ?secret=CRON_SECRET&telegram=1 → manda YA por Telegram las novedades pendientes
 import { NOVEDADES, novedadesPara, ULTIMA_NOVEDAD, textoTelegram } from './_novedades.js';
 
-const API = 'https://porta-al-sole-api.onrender.com/api';
+// 2026-12-01: el servidor de la app ahora corre en este mismo Vercel (antes Render)
+const API = process.env.API_BASE || `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL || 'portaalsole.vercel.app'}/api`;
 const KV_URL = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
 const KV_TOKEN = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
 

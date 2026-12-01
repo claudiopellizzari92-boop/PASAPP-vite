@@ -4,7 +4,8 @@
 //   POST {id, accion:'posponer', hasta}   → no se vuelve a proponer hasta esa fecha (YYYY-MM-DD)
 import { kv, hayKV, hoyAruba, usuarioDe } from './_kv.js';
 
-const API = 'https://porta-al-sole-api.onrender.com/api';
+// 2026-12-01: el servidor de la app ahora corre en este mismo Vercel (antes Render)
+const API = process.env.API_BASE || `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL || 'portaalsole.vercel.app'}/api`;
 
 export default async function handler(req, res) {
   const u = await usuarioDe(req);

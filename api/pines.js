@@ -15,7 +15,8 @@
 import crypto from 'node:crypto';
 import { kv, hayKV, hoyAruba, usuarioDe } from './_kv.js';
 
-const API = 'https://porta-al-sole-api.onrender.com/api';
+// 2026-12-01: el servidor de la app ahora corre en este mismo Vercel (antes Render)
+const API = process.env.API_BASE || `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL || 'portaalsole.vercel.app'}/api`;
 
 // Solo estas personas ven y cambian los accesos (igual que en el servidor de Render)
 const CON_ACCESO = new Set(['admin', 'ricardo']);

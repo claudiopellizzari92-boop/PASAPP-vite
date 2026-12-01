@@ -7,6 +7,17 @@
 
 export const NOVEDADES = [
   {
+    id: 16,
+    fecha: '2026-12-01',
+    para: 'todos',
+    titulo: 'La app ya no se queda dormida',
+    puntos: [
+      'El servidor de la app se mudó a un lugar más rápido: ya no hay que esperar a que «despierte» al abrirla.',
+      'Ahora se pueden subir facturas en PDF (además de fotos), aunque pesen varios MB.',
+      'Todo lo demás sigue igual: tus tareas, registros y fotos están donde siempre.',
+    ],
+  },
+  {
     id: 15,
     fecha: '2026-12-01',
     para: 'supervisor',

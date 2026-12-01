@@ -1,4 +1,5 @@
 // src/pantallas/InvoicesScreen.jsx — Porta al Sole (separado de App.jsx el 2026-11-30, sin cambios de funcionamiento)
+// 2026-12-01: las facturas (foto o PDF) suben directo a Cloudinary; se acepta PDF.
 // 2026-12-01 (etapa 4): diseño nuevo (encabezado oscuro, filtros en pastillas, tarjetas y botones más grandes). Mismo funcionamiento.
 import React, { useState, useEffect, useCallback, createContext, useContext } from 'react';
 import { aNumero, compressImage, soloDecimal, useAuth } from '../nucleo.jsx';
@@ -75,7 +76,7 @@ function InvoicesScreen() {
       setErr('Solo se pueden subir imágenes o PDF.');
       return;
     }
-    // El body de la API admite 20 MB, y base64 infla el archivo un tercio.
+    // La factura sube directo a Cloudinary; se limita a 13 MB para que no tarde demasiado.
     if (file.size > 13 * 1024 * 1024) {
       setErr('El archivo pesa más de 13 MB y no se puede subir. Probá con una versión más liviana.');
       return;
@@ -103,11 +104,37 @@ function InvoicesScreen() {
     setFileName('');
   };
 
+  // Sube la factura directo a Cloudinary con una firma del servidor. Devuelve
+  // { url, paginas } o null si no se pudo (entonces va por el servidor).
+  const subirDirecto = async (dataUrl, dest) => {
+    try {
+      const rf = await authFetch('/invoices/firma',{method:'POST',body:JSON.stringify({destino:dest})});
+      if (!rf.ok) return null;
+      const f = await rf.json();
+      const fd = new FormData();
+      fd.append('file', dataUrl);
+      fd.append('api_key', f.apiKey);
+      fd.append('timestamp', String(f.timestamp));
+      fd.append('signature', f.signature);
+      fd.append('folder', f.folder);
+      fd.append('public_id', f.public_id);
+      const ru = await fetch(`https://api.cloudinary.com/v1_1/${f.cloudName}/image/upload`, { method:'POST', body: fd });
+      if (!ru.ok) return null;
+      const up = await ru.json();
+      return up.secure_url ? { url: up.secure_url, paginas: Math.max(1, Number(up.pages)||1) } : null;
+    } catch { return null; }
+  };
+
   const guardar = async () => {
     if (!photo || !vendor.trim() || !destino) return;
     setBusy(true); setErr('');
     try {
-      const body = { vendor: vendor.trim(), destino, notes: notes.trim(), data: photo };
+      const body = { vendor: vendor.trim(), destino, notes: notes.trim() };
+      // El archivo sube DIRECTO a Cloudinary (el servidor en Vercel acepta como
+      // máximo 4,5 MB por pedido). Si no se puede, se manda por el servidor como antes.
+      const subido = await subirDirecto(photo, destino);
+      if (subido) { body.photoUrl = subido.url; body.fileType = fileType; body.pageCount = subido.paginas; }
+      else body.data = photo;
       const monto = aNumero(amount);
       if (!isNaN(monto) && monto > 0) body.amountAwg = monto;
 

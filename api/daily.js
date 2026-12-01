@@ -27,7 +27,8 @@ import { kv, hayKV } from './_kv.js';
 
 export const config = { maxDuration: 60 };
 
-const API = 'https://porta-al-sole-api.onrender.com/api';
+// 2026-12-01: el servidor de la app ahora corre en este mismo Vercel (antes Render)
+const API = process.env.API_BASE || `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL || 'portaalsole.vercel.app'}/api`;
 const MODEL = process.env.ANTHROPIC_MODEL || 'claude-haiku-5-5';
 const TZ = 'America/Aruba';
 
