@@ -12,6 +12,7 @@ import occupancyRouter from "./occupancy";
 import invoicesRouter from "./invoices";
 import findingsRouter from "./findings";
 import unitAccessRouter from "./unitAccess";
+import equiposRouter from "./equipos";
 import { requireAuth } from "../lib/auth";
 
 const router: IRouter = Router();
@@ -29,5 +30,6 @@ router.use(requireAuth, occupancyRouter);
 router.use(requireAuth, invoicesRouter);
 router.use(requireAuth, findingsRouter);
 router.use(requireAuth, unitAccessRouter);
+router.use(requireAuth, equiposRouter); // 2026-12-01: ficha de equipos por casa
 
 export default router;

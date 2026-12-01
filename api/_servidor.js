@@ -11,7 +11,7 @@ import express from "express";
 import cors from "cors";
 
 // servidor/routes/index.ts
-import { Router as Router14 } from "express";
+import { Router as Router15 } from "express";
 
 // servidor/routes/health.ts
 import { Router } from "express";
@@ -1709,22 +1709,205 @@ router13.delete("/unit-access/:unitId", requireAccess, async (req, res) => {
 logger.info("Unit access router loaded");
 var unitAccess_default = router13;
 
-// servidor/routes/index.ts
+// servidor/routes/equipos.ts
+import { Router as Router14 } from "express";
+import { sql as sql9 } from "drizzle-orm";
+import { z as z7 } from "zod";
+import { v2 as cloudinary4 } from "cloudinary";
+cloudinary4.config({
+  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+  api_key: process.env.CLOUDINARY_API_KEY,
+  api_secret: process.env.CLOUDINARY_API_SECRET
+});
 var router14 = Router14();
-router14.use(health_default);
-router14.use(auth_default);
-router14.use(requireAuth, tasks_default);
-router14.use(requireAuth, users_default);
-router14.use(requireAuth, measurements_default);
-router14.use(requireAuth, reservations_default);
-router14.use(requireAuth, cancellations_default);
-router14.use(requireAuth, expenses_default);
-router14.use(requireAuth, maintTemplates_default);
-router14.use(requireAuth, occupancy_default);
-router14.use(requireAuth, invoices_default);
-router14.use(requireAuth, findings_default);
-router14.use(requireAuth, unitAccess_default);
-var routes_default = router14;
+var userOf4 = (req) => req.user;
+var rowsOf4 = (r) => r?.rows ?? r ?? [];
+var tablaLista = null;
+var asegurarTabla = () => {
+  if (!tablaLista) {
+    tablaLista = db.execute(sql9`
+      CREATE TABLE IF NOT EXISTS equipos (
+        id             SERIAL PRIMARY KEY,
+        unit_id        INTEGER NOT NULL,
+        tipo           TEXT NOT NULL,
+        ubicacion      TEXT NOT NULL DEFAULT '',
+        marca          TEXT NOT NULL DEFAULT '',
+        modelo         TEXT NOT NULL DEFAULT '',
+        serie          TEXT NOT NULL DEFAULT '',
+        fecha_compra   DATE,
+        garantia_hasta DATE,
+        proveedor      TEXT NOT NULL DEFAULT '',
+        notas          TEXT NOT NULL DEFAULT '',
+        foto_url       TEXT,
+        creado_por     TEXT NOT NULL DEFAULT '',
+        created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+      )
+    `).then(() => void 0).catch((e) => {
+      tablaLista = null;
+      throw e;
+    });
+  }
+  return tablaLista;
+};
+var Fecha = z7.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional();
+var Texto = (max) => z7.string().max(max).optional();
+var Base = {
+  unitId: z7.number().int().positive(),
+  tipo: z7.string().trim().min(1, "Falta el tipo de equipo").max(40),
+  ubicacion: Texto(80),
+  marca: Texto(80),
+  modelo: Texto(120),
+  serie: Texto(120),
+  fechaCompra: Fecha,
+  garantiaHasta: Fecha,
+  proveedor: Texto(120),
+  notas: Texto(1e3),
+  fotoUrl: z7.string().url().nullable().optional()
+};
+var CreateBody2 = z7.object(Base);
+var UpdateBody2 = z7.object(Base).partial();
+var CAMPOS4 = sql9`
+  id, unit_id AS "unitId", tipo, ubicacion, marca, modelo, serie,
+  to_char(fecha_compra, 'YYYY-MM-DD')   AS "fechaCompra",
+  to_char(garantia_hasta, 'YYYY-MM-DD') AS "garantiaHasta",
+  proveedor, notas, foto_url AS "fotoUrl", creado_por AS "creadoPor",
+  created_at AS "createdAt", updated_at AS "updatedAt"
+`;
+var fotoValida = (u) => !u || u.startsWith(`https://res.cloudinary.com/${process.env.CLOUDINARY_CLOUD_NAME}/`);
+router14.get("/equipos", async (_req, res) => {
+  try {
+    await asegurarTabla();
+    const r = await db.execute(sql9`SELECT ${CAMPOS4} FROM equipos ORDER BY unit_id, tipo, ubicacion, id`);
+    res.json(rowsOf4(r));
+  } catch (err) {
+    logger.error({ err }, "Error listando equipos");
+    res.status(500).json({ error: "Error al leer los equipos" });
+  }
+});
+router14.post("/equipos/firma", async (req, res) => {
+  const user = userOf4(req);
+  if (!user) {
+    res.status(401).json({ error: "No autorizado" });
+    return;
+  }
+  const timestamp3 = Math.round(Date.now() / 1e3);
+  const params = { folder: "porta-al-sole/equipos", public_id: `${user.username}_${Date.now()}`, timestamp: timestamp3 };
+  const signature = cloudinary4.utils.api_sign_request(params, process.env.CLOUDINARY_API_SECRET);
+  res.json({ ...params, signature, apiKey: process.env.CLOUDINARY_API_KEY, cloudName: process.env.CLOUDINARY_CLOUD_NAME });
+});
+router14.post("/equipos", async (req, res) => {
+  const user = userOf4(req);
+  const p = CreateBody2.safeParse(req.body);
+  if (!p.success) {
+    res.status(400).json({ error: p.error.issues[0]?.message ?? "Datos inv\xE1lidos" });
+    return;
+  }
+  const d = p.data;
+  if (!fotoValida(d.fotoUrl)) {
+    res.status(400).json({ error: "Foto de origen no v\xE1lido" });
+    return;
+  }
+  try {
+    await asegurarTabla();
+    const r = await db.execute(sql9`
+      INSERT INTO equipos (unit_id, tipo, ubicacion, marca, modelo, serie, fecha_compra, garantia_hasta, proveedor, notas, foto_url, creado_por)
+      VALUES (${d.unitId}, ${d.tipo}, ${d.ubicacion ?? ""}, ${d.marca ?? ""}, ${d.modelo ?? ""}, ${d.serie ?? ""},
+              ${d.fechaCompra ?? null}::date, ${d.garantiaHasta ?? null}::date, ${d.proveedor ?? ""}, ${d.notas ?? ""},
+              ${d.fotoUrl ?? null}, ${user?.username ?? ""})
+      RETURNING ${CAMPOS4}
+    `);
+    res.status(201).json(rowsOf4(r)[0]);
+  } catch (err) {
+    logger.error({ err }, "Error creando equipo");
+    res.status(500).json({ error: "Error al guardar el equipo" });
+  }
+});
+router14.patch("/equipos/:id", async (req, res) => {
+  const id = parseInt(String(req.params.id), 10);
+  if (isNaN(id)) {
+    res.status(400).json({ error: "ID inv\xE1lido" });
+    return;
+  }
+  const p = UpdateBody2.safeParse(req.body);
+  if (!p.success) {
+    res.status(400).json({ error: p.error.issues[0]?.message ?? "Datos inv\xE1lidos" });
+    return;
+  }
+  const d = p.data;
+  if (!fotoValida(d.fotoUrl)) {
+    res.status(400).json({ error: "Foto de origen no v\xE1lido" });
+    return;
+  }
+  const fecha2 = (v, col) => v === void 0 ? sql9.raw(col) : v === null ? sql9`NULL` : sql9`${v}::date`;
+  try {
+    await asegurarTabla();
+    const r = await db.execute(sql9`
+      UPDATE equipos SET
+        unit_id        = COALESCE(${d.unitId ?? null}, unit_id),
+        tipo           = COALESCE(${d.tipo ?? null}, tipo),
+        ubicacion      = COALESCE(${d.ubicacion ?? null}, ubicacion),
+        marca          = COALESCE(${d.marca ?? null}, marca),
+        modelo         = COALESCE(${d.modelo ?? null}, modelo),
+        serie          = COALESCE(${d.serie ?? null}, serie),
+        fecha_compra   = ${fecha2(d.fechaCompra, "fecha_compra")},
+        garantia_hasta = ${fecha2(d.garantiaHasta, "garantia_hasta")},
+        proveedor      = COALESCE(${d.proveedor ?? null}, proveedor),
+        notas          = COALESCE(${d.notas ?? null}, notas),
+        foto_url       = ${d.fotoUrl === void 0 ? sql9.raw("foto_url") : sql9`${d.fotoUrl}`},
+        updated_at     = now()
+      WHERE id = ${id}
+      RETURNING ${CAMPOS4}
+    `);
+    const row = rowsOf4(r)[0];
+    if (!row) {
+      res.status(404).json({ error: "Equipo no encontrado" });
+      return;
+    }
+    res.json(row);
+  } catch (err) {
+    logger.error({ err }, "Error editando equipo");
+    res.status(500).json({ error: "Error al guardar el equipo" });
+  }
+});
+router14.delete("/equipos/:id", async (req, res) => {
+  const id = parseInt(String(req.params.id), 10);
+  if (isNaN(id)) {
+    res.status(400).json({ error: "ID inv\xE1lido" });
+    return;
+  }
+  try {
+    await asegurarTabla();
+    const r = await db.execute(sql9`DELETE FROM equipos WHERE id = ${id} RETURNING id`);
+    if (!rowsOf4(r).length) {
+      res.status(404).json({ error: "Equipo no encontrado" });
+      return;
+    }
+    res.sendStatus(204);
+  } catch (err) {
+    logger.error({ err }, "Error borrando equipo");
+    res.status(500).json({ error: "Error al borrar el equipo" });
+  }
+});
+var equipos_default = router14;
+
+// servidor/routes/index.ts
+var router15 = Router15();
+router15.use(health_default);
+router15.use(auth_default);
+router15.use(requireAuth, tasks_default);
+router15.use(requireAuth, users_default);
+router15.use(requireAuth, measurements_default);
+router15.use(requireAuth, reservations_default);
+router15.use(requireAuth, cancellations_default);
+router15.use(requireAuth, expenses_default);
+router15.use(requireAuth, maintTemplates_default);
+router15.use(requireAuth, occupancy_default);
+router15.use(requireAuth, invoices_default);
+router15.use(requireAuth, findings_default);
+router15.use(requireAuth, unitAccess_default);
+router15.use(requireAuth, equipos_default);
+var routes_default = router15;
 
 // servidor/app.ts
 var app = express();

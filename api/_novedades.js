@@ -7,6 +7,18 @@
 
 export const NOVEDADES = [
   {
+    id: 18,
+    fecha: '2026-12-01',
+    para: 'todos',
+    titulo: 'Ficha de equipos por casa',
+    puntos: [
+      'En cada unidad hay una pestaña nueva «Equipos».',
+      'Ahí se cargan los A/C, el calentador y los electrodomésticos: dónde están, marca, modelo, número de serie, fecha de compra y garantía.',
+      'Saca una foto de la placa del equipo: así se pide el repuesto correcto sin ir a mirarla.',
+      'La app avisa cuando una garantía está por vencer (en Unidades → Resumen general).',
+    ],
+  },
+  {
     id: 17,
     fecha: '2026-12-01',
     para: 'todos',

@@ -1,4 +1,5 @@
 // src/pantallas/UnitsScreen.jsx — Porta al Sole
+// 2026-12-01: pestaña «Equipos» (ficha de equipos por casa) y garantías por vencer en «Resumen general»
 // 2026-12-01: aviso «PIN nuevo del mes» en la ficha de la unidad (cambio mensual del PIN)
 // 2026-12-01: los informes (mantenimiento, ingresos de la unidad y de toda la propiedad) salen como PDF de verdad.
 // 2026-11-30: separado de App.jsx, sin cambios de funcionamiento.
@@ -13,6 +14,7 @@ import React, { useState, useEffect, useCallback, createContext, useContext } fr
 import { D, Ic, NO_OPERATIVAS, NewTaskModal, PRIOS, SPECIAL, STATS, TaskDetailModal, UNIDADES_VENDIDAS, UNIT_IDS, esNoOperativa, pColor, parseHostawayCSV, parseHostawayCancellationsCSV, uname, useAuth, vendidaHoy } from '../nucleo.jsx';
 import { htmlAPdf, entregarPdf, bajarHtml, PdfListo } from '../pdfDesdeHtml.jsx';
 import { AvisoPinUnidad } from '../CambioPin.jsx';
+import { EquiposUnidad, GarantiasProximas } from '../FichaEquipos.jsx';
 
 const fechaLarga = iso => { const [y,m,d]=String(iso).slice(0,10).split('-').map(Number);
   return `${d} de ${['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'][m-1]} de ${y}`; };
@@ -1154,6 +1156,8 @@ function UnitsScreen() {
                     </div>
                   )}
 
+                  <GarantiasProximas onAbrir={abrirUnidad}/>
+
                   {isAdmin&&Array.isArray(expenses)&&(()=>{
                     const anio = new Date().getFullYear();
                     const filas = UNIT_IDS.filter(u=>!SPECIAL[u]).map(u=>({uid:u, m:sumaCat(gastosDe(u,anio),CAT_MANT)})).filter(x=>x.m>0).sort((a,b)=>b.m-a.m);
@@ -1385,8 +1389,8 @@ function UnitsScreen() {
           })()}
 
           {/* Pestañas (control segmentado) */}
-          <div role="tablist" aria-label="Secciones de la unidad" className="hide-scroll" style={{margin:'8px 0 12px',background:'rgba(139,115,85,.16)',borderRadius:12,padding:4,display:'grid',gridTemplateColumns:'repeat(5,minmax(0,1fr))',gap:2}}>
-            {[['tasks','Tareas'],['historial','Historial'],['photos','Fotos'],['availability','Reservas'],['preventivo','Preventivo']].map(([id,lbl])=>{
+          <div role="tablist" aria-label="Secciones de la unidad" className="hide-scroll" style={{margin:'8px 0 12px',background:'rgba(139,115,85,.16)',borderRadius:12,padding:4,display:'grid',gridTemplateColumns:'repeat(3,minmax(0,1fr))',gap:2}}>
+            {[['tasks','Tareas'],['historial','Historial'],['photos','Fotos'],['availability','Reservas'],['preventivo','Preventivo'],['equipos','Equipos']].map(([id,lbl])=>{
               const on=uTab===id;
               return (
                 <button key={id} role="tab" aria-selected={on} onClick={()=>setUTab(id)} style={{height:34,border:'none',borderRadius:9,padding:'0 2px',
@@ -1407,7 +1411,7 @@ function UnitsScreen() {
             })}
           </div>}
 
-          {uTab==='historial'?(()=>{
+          {uTab==='equipos'?<EquiposUnidad uid={selU}/>:uTab==='historial'?(()=>{
             const dayMs = 86400000;
             const unitTasks = tasks.filter(t=>t.unitId===selU);
             if (unitTasks.length===0) return (
