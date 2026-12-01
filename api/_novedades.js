@@ -7,6 +7,18 @@
 
 export const NOVEDADES = [
   {
+    id: 20,
+    fecha: '2026-12-01',
+    para: 'todos',
+    titulo: 'La app funciona sin señal',
+    puntos: [
+      'Si te quedas sin señal en una casa, puedes seguir: crear tareas con fotos, marcarlas como hechas, agregar notas y fotos.',
+      'Arriba aparece «Sin señal · N cambios guardados en el teléfono». Se suben solos cuando vuelve la señal.',
+      'Las listas que ya viste con señal se pueden consultar sin señal, y la app abre aunque no haya internet.',
+      'Si cierras sesión, los cambios que no se hayan subido esperan hasta que vuelvas a entrar.',
+    ],
+  },
+  {
     id: 19,
     fecha: '2026-12-01',
     para: 'todos',

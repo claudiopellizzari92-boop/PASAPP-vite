@@ -1,7 +1,9 @@
 // src/nucleo.jsx — Porta al Sole: sesión, conexión con el servidor, constantes y piezas compartidas
 // (separado de App.jsx el 2026-11-30, sin cambios de funcionamiento)
 // 2026-12-01: el servidor pasa de Render a Vercel: la dirección del servidor es «/api»
-import React, { useState, useEffect, useCallback, createContext, useContext } from 'react';
+// 2026-12-01: funcionar sin señal — los cambios de tareas se guardan en el teléfono y se suben solos (src/sinSenal.js)
+import React, { useState, useEffect, useCallback, useRef, createContext, useContext } from 'react';
+import { sePuedeGuardar, intentarSinSenal, aplicarCola, sincronizar, leerCola } from './sinSenal.js';
 
 // 2026-12-01: el servidor ahora corre en el mismo Vercel que la app (antes en Render)
 const API = '/api';
@@ -11,6 +13,35 @@ const AuthCtx = createContext(null);
 
 const useAuth = () => useContext(AuthCtx);
 
+/* Aviso flotante: sin señal / cambios por subir / cambios subidos (2026-12-01) */
+function BannerSinSenal() {
+  const [online, setOnline] = useState(typeof navigator === 'undefined' ? true : navigator.onLine);
+  const [pend, setPend] = useState(0);
+  const [estado, setEstado] = useState('');   // '' | 'subiendo' | 'listo'
+  useEffect(() => {
+    const contar = async () => setPend((await leerCola()).length);
+    const on = () => setOnline(true), off = () => setOnline(false);
+    const ev = e => {
+      contar();
+      if (e.detail?.subiendo) setEstado('subiendo');
+      if (e.detail?.terminado) { setEstado(e.detail.subidos ? 'listo' : ''); if (e.detail.subidos) setTimeout(() => setEstado(''), 4000); }
+    };
+    contar();
+    window.addEventListener('online', on); window.addEventListener('offline', off); window.addEventListener('ps:sin-senal', ev);
+    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); window.removeEventListener('ps:sin-senal', ev); };
+  }, []);
+  let txt = '';
+  if (!online) txt = pend ? `Sin señal · ${pend} cambio${pend > 1 ? 's' : ''} guardado${pend > 1 ? 's' : ''} en el teléfono` : 'Sin señal · puedes seguir trabajando';
+  else if (estado === 'subiendo' && pend) txt = `Subiendo ${pend} cambio${pend > 1 ? 's' : ''}…`;
+  else if (estado === 'listo') txt = '✓ Cambios subidos';
+  else if (pend) txt = `${pend} cambio${pend > 1 ? 's' : ''} por subir`;
+  if (!txt) return null;
+  return React.createElement('div', { role: 'status', style: {
+    position: 'fixed', top: 'calc(env(safe-area-inset-top, 0px) + 8px)', left: '50%', transform: 'translateX(-50%)', zIndex: 980,
+    background: !online ? '#5a4a2e' : estado === 'listo' ? '#2d6e4e' : '#1f170c', color: '#f6f1e9', borderRadius: 18, padding: '7px 14px',
+    fontSize: 12.5, fontWeight: 600, boxShadow: '0 4px 14px rgba(0,0,0,.3)', whiteSpace: 'nowrap', pointerEvents: 'none', fontFamily: 'var(--sans)' } }, txt);
+}
+
 function AuthProvider({ children }) {
   const [user,    setUser]    = useState(null);
   const [token,   setToken]   = useState(null);
@@ -19,15 +50,22 @@ function AuthProvider({ children }) {
   useEffect(() => {
     const t = localStorage.getItem('ps_token');
     if (t) {
+      // Sin señal no se cierra la sesión: se entra con el último usuario guardado.
+      // Solo un 401 (sesión vencida o inválida) obliga a entrar de nuevo.
+      const guardado = () => { try { return JSON.parse(localStorage.getItem('ps_user') || 'null'); } catch { return null; } };
+      const sinSenal = () => { const u = guardado(); if (u) { setToken(t); setUser(u); } };
       fetch(`${API}/auth/me`, { headers:{ Authorization:`Bearer ${t}` } })
-        .then(r => r.ok ? r.json() : null)
-        .then(u => { if(u){ setToken(t); setUser(u); } else { localStorage.removeItem('ps_token'); } })
-        .catch(() => { localStorage.removeItem('ps_token'); })
+        .then(async r => {
+          if (r.ok) { const u = await r.json(); try { localStorage.setItem('ps_user', JSON.stringify(u)); } catch {} setToken(t); setUser(u); }
+          else if (r.status === 401) { localStorage.removeItem('ps_token'); localStorage.removeItem('ps_user'); }
+          else sinSenal();
+        })
+        .catch(sinSenal)
         .finally(() => setLoading(false));
     } else { setLoading(false); }
   }, []);
 
-  const _setSession = (t, u) => { localStorage.setItem('ps_token', t); setToken(t); setUser(u); };
+  const _setSession = (t, u) => { localStorage.setItem('ps_token', t); try { localStorage.setItem('ps_user', JSON.stringify(u)); } catch {} setToken(t); setUser(u); };
 
   const login = async (username, password) => {
     const r = await fetch(`${API}/auth/login`, {
@@ -39,7 +77,7 @@ function AuthProvider({ children }) {
     _setSession(t, u);
   };
 
-  const logout = () => { localStorage.removeItem('ps_token'); setToken(null); setUser(null); };
+  const logout = () => { localStorage.removeItem('ps_token'); localStorage.removeItem('ps_user'); setToken(null); setUser(null); };
 
   const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=/g,'');
   const fromb64url = s => Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')), c=>c.charCodeAt(0));
@@ -114,8 +152,10 @@ function AuthProvider({ children }) {
     setTasksFetching(true);
     try {
       const r = await fetch(`${API}/tasks`, { headers:{ Authorization:`Bearer ${token}` } });
-      if (r.ok) setTasks(await r.json());
-    } finally { setTasksFetching(false); }
+      // Los cambios hechos sin señal que todavía no se subieron se muestran encima
+      if (r.ok) setTasks(await aplicarCola(await r.json(), user?.displayName || user?.username));
+    } catch (e) { /* sin señal: se queda con lo que ya había */ }
+    finally { setTasksFetching(false); }
   }, [token, tasks, tasksFetching]);
 
   const fetchReservations = useCallback(async () => {
@@ -318,9 +358,9 @@ function AuthProvider({ children }) {
     finally { setMeasFetching(false); }
   }, [token, measurements, measFetching]);
 
-  const reloadTasks = useCallback(() => {
-    setTasks(null); // force refetch
-  }, []);
+  // Volver a pedir la lista sin vaciarla (sin señal se queda la que hay + los cambios guardados)
+  const fetchTasksRef = useRef(null);
+  const reloadTasks = useCallback(() => { fetchTasksRef.current?.(true); }, []);
 
   const reloadMeasurements = useCallback(() => {
     setMeasurements(null);
@@ -360,13 +400,49 @@ function AuthProvider({ children }) {
     ]);
   }, []);
 
+  // Lista de tareas al día, para armar las respuestas cuando no hay señal
+  const tasksRef = useRef(null);
+  useEffect(() => { tasksRef.current = tasks; }, [tasks]);
+
   const authFetch = useCallback(async (url, opts = {}) => {
-    const r = await fetch(`${API}${url}`, {
-      ...opts,
-      headers: { 'Content-Type':'application/json', Authorization:`Bearer ${token}`, ...(opts.headers||{}) }
-    });
-    if (r.status === 401) { localStorage.removeItem('ps_token'); setToken(null); setUser(null); }
+    const metodo = String(opts.method || 'GET').toUpperCase();
+    const guardable = metodo !== 'GET' && sePuedeGuardar(metodo, url);
+    // Sin señal: el cambio se guarda en el teléfono y se sube después
+    const sinRed = async () => {
+      let body = {}; try { body = opts.body ? JSON.parse(opts.body) : {}; } catch {}
+      const { lista, respuesta } = await intentarSinSenal(metodo, url, body, tasksRef.current, user?.displayName || user?.username);
+      if (tasksRef.current !== null) { tasksRef.current = lista; setTasks(lista); }
+      return respuesta;
+    };
+    // Una tarea creada sin señal todavía no existe en el servidor: sus cambios esperan en la cola
+    if (guardable && (navigator.onLine === false || /^\/tasks\/tmp-/.test(url))) return sinRed();
+    let r;
+    try {
+      r = await fetch(`${API}${url}`, {
+        ...opts,
+        headers: { 'Content-Type':'application/json', Authorization:`Bearer ${token}`, ...(opts.headers||{}) }
+      });
+    } catch (e) {
+      if (guardable) return sinRed();
+      throw e;
+    }
+    if (r.status === 401) { localStorage.removeItem('ps_token'); localStorage.removeItem('ps_user'); setToken(null); setUser(null); }
     return r;
+  }, [token, user]);
+
+  // Subir los cambios guardados sin señal: al abrir la app, al volver la conexión y cada minuto
+  useEffect(() => { fetchTasksRef.current = fetchTasks; }, [fetchTasks]);
+  useEffect(() => {
+    if (!token) return;
+    const subir = async () => {
+      if (!(await leerCola()).length) return;
+      const { subidos } = await sincronizar(API, token);
+      if (subidos) fetchTasksRef.current?.(true);
+    };
+    subir();
+    window.addEventListener('online', subir);
+    const t = setInterval(subir, 60000);
+    return () => { window.removeEventListener('online', subir); clearInterval(t); };
   }, [token]);
 
   useEffect(() => {
@@ -380,7 +456,7 @@ function AuthProvider({ children }) {
     return () => { clearTimeout(t); evs.forEach(e => window.removeEventListener(e, reset, true)); };
   }, [user]);
 
-  return React.createElement(AuthCtx.Provider, {value:{user,token,loading,login,logout,authFetch,registerBiometric,loginBiometric,hasBiometric,tasks,measurements,tasksFetching,measFetching,fetchTasks,fetchMeasurements,reloadTasks,reloadMeasurements,setTasks,setMeasurements,loadDemoData,reservations,setReservations,saveReservations,cancellations,setCancellations,saveCancellations,expenses,fetchExpenses,addExpense,deleteExpense,updateExpense,deleteExpensesRange,maintTemplates,fetchMaintTemplates,saveMaintTemplate,deleteMaintTemplate}}, children);
+  return React.createElement(AuthCtx.Provider, {value:{user,token,loading,login,logout,authFetch,registerBiometric,loginBiometric,hasBiometric,tasks,measurements,tasksFetching,measFetching,fetchTasks,fetchMeasurements,reloadTasks,reloadMeasurements,setTasks,setMeasurements,loadDemoData,reservations,setReservations,saveReservations,cancellations,setCancellations,saveCancellations,expenses,fetchExpenses,addExpense,deleteExpense,updateExpense,deleteExpensesRange,maintTemplates,fetchMaintTemplates,saveMaintTemplate,deleteMaintTemplate}}, children, React.createElement(BannerSinSenal));
 }
 
 /* CONSTANTS */

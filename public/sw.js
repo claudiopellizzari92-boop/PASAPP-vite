@@ -1,4 +1,6 @@
 const CACHE = 'porta-al-sole-v2';
+// 2026-12-01: copia de las últimas listas que se vieron con señal (tareas, reservas…), para verlas sin señal
+const CACHE_API = 'porta-al-sole-api-v1';
 
 // Solo íconos y manifest — recursos que NO cambian de nombre entre deploys.
 // OJO: no cacheamos '/' ni '/index.html' aquí a propósito (van por red primero).
@@ -15,7 +17,18 @@ const STATIC = [
 self.addEventListener('install', e => {
   e.waitUntil(
     caches.open(CACHE)
-      .then(c => Promise.allSettled(STATIC.map(u => c.add(u))))
+      .then(c => Promise.allSettled([
+        ...STATIC.map(u => c.add(u)),
+        // Copia de la página para poder abrir la app sin señal (se renueva en cada visita con señal)
+        fetch('/', { cache: 'no-store' }).then(async r => {
+          if (!r.ok) return;
+          const html = await r.clone().text();
+          await c.put('/index.html', r);
+          // y los archivos de la app que nombra la página (JS y CSS del último deploy)
+          const archivos = [...new Set([...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map(m => m[1]))];
+          await Promise.allSettled(archivos.map(u => c.add(u)));
+        }),
+      ]))
       .then(() => self.skipWaiting())
   );
 });
@@ -24,7 +37,7 @@ self.addEventListener('install', e => {
 self.addEventListener('activate', e => {
   e.waitUntil(
     caches.keys().then(keys =>
-      Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))
+      Promise.all(keys.filter(k => k !== CACHE && k !== CACHE_API).map(k => caches.delete(k)))
     ).then(() => self.clients.claim())
   );
 });
@@ -36,8 +49,18 @@ self.addEventListener('fetch', e => {
   // Solo manejamos GET; el resto va directo a la red
   if (req.method !== 'GET') return;
 
-  // 1) API - siempre a la red (sin cachear, para no servir datos viejos)
-  if (url.pathname.startsWith('/api/') || url.hostname.includes('onrender.com') || url.hostname.includes('supabase')) {
+  // 1) API - siempre a la red primero. Si responde bien se guarda una copia; si no hay
+  //    señal se usa la última copia guardada (así se pueden consultar las listas sin señal).
+  if (url.pathname.startsWith('/api/') && url.origin === self.location.origin) {
+    e.respondWith(
+      fetch(req).then(res => {
+        if (res.ok) { const copia = res.clone(); caches.open(CACHE_API).then(c => c.put(req, copia)); }
+        return res;
+      }).catch(() => caches.open(CACHE_API).then(c => c.match(req, { ignoreVary: true })).then(r => r || new Response(JSON.stringify({ error: 'Sin señal' }), { status: 503, headers: { 'Content-Type': 'application/json' } })))
+    );
+    return;
+  }
+  if (url.hostname.includes('onrender.com') || url.hostname.includes('supabase')) {
     e.respondWith(fetch(req).catch(() => caches.match(req)));
     return;
   }
@@ -59,7 +82,7 @@ self.addEventListener('fetch', e => {
           caches.open(CACHE).then(c => c.put('/index.html', clone));
           return res;
         })
-        .catch(() => caches.match('/index.html').then(r => r || caches.match('/')))
+        .catch(() => caches.match('/index.html', { ignoreVary: true }).then(r => r || caches.match('/', { ignoreVary: true })))
     );
     return;
   }
@@ -69,7 +92,7 @@ self.addEventListener('fetch', e => {
   //    cachearlos para siempre. Si no está en caché, se busca en red.
   if (sameOrigin) {
     e.respondWith(
-      caches.match(req).then(cached => {
+      caches.match(req, { ignoreVary: true }).then(cached => {
         if (cached) return cached;
         return fetch(req).then(res => {
           if (res.ok) {
